@@ -1,0 +1,28 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #0d0c0b;
+  --color-surface: #171513;
+  --color-raised: #201d1a;
+  --color-line: #2c2824;
+  --color-ink: #f4efe8;
+  --color-muted: #a39a8f;
+  --color-faint: #6f675e;
+  --color-gold: #d9b779;
+  --color-gold-ink: #1a1408;
+  --color-ok: #7fbf8e;
+  --color-warn: #e0a85a;
+  --color-bad: #e07a6a;
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Fraunces", ui-serif, Georgia, serif;
+}
+
+html, body, #root { min-height: 100%; }
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+input, button, select { font: inherit; }

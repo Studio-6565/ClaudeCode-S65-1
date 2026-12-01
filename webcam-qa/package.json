@@ -1,0 +1,16 @@
+{
+  "name": "webcam-qa",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Hold a question up to your webcam; Claude reads it and answers.",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.15.0"
+  }
+}

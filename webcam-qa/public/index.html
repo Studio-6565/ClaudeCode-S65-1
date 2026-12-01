@@ -1,0 +1,505 @@
+<title>Webcam Q&amp;A</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: viewfinder on the left (the thing you aim), answer log on the right; stacks on phones. */
+:root {
+  --bg: #eef1f5;
+  --surface: #ffffff;
+  --ink: #141a26;
+  --muted: #5b6577;
+  --line: #d5dbe5;
+  --accent: #2147c4;        /* ballpoint ink */
+  --accent-ink: #ffffff;
+  --mark: #ffe066;          /* highlighter, used only behind the Q label */
+  --mark-ink: #2a2300;
+  --frame: #0f1420;
+  --ok: #1d7a4a;
+  --warn: #9a5b00;
+  --bad: #b3261e;
+  --font-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Instrument Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e121a; --surface: #161c27; --ink: #e8ecf3; --muted: #97a1b3; --line: #273041;
+    --accent: #7d9bff; --accent-ink: #0b1020; --mark: #e8c94a; --mark-ink: #1d1700;
+    --frame: #05070b; --ok: #5fcf93; --warn: #f0b45a; --bad: #ff8a80; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e121a; --surface: #161c27; --ink: #e8ecf3; --muted: #97a1b3; --line: #273041;
+  --accent: #7d9bff; --accent-ink: #0b1020; --mark: #e8c94a; --mark-ink: #1d1700;
+  --frame: #05070b; --ok: #5fcf93; --warn: #f0b45a; --bad: #ff8a80; color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { min-height: 100%; }
+body {
+  background: var(--bg); color: var(--ink);
+  font: 15px/1.55 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 32px;
+}
+.wrap { max-width: 1180px; margin: 0 auto; display: grid; gap: 20px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+h1 { font: 700 clamp(1.5rem, 3.5vw, 2rem)/1.1 var(--font-display); margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+.engine { font: 500 12px/1 var(--font-mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); display: inline-flex; gap: 8px; align-items: center; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.engine[data-state="ok"] .dot { background: var(--ok); }
+.engine[data-state="bad"] .dot { background: var(--bad); }
+
+.grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 860px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Viewfinder */
+.finder {
+  position: relative; aspect-ratio: 16 / 10; max-width: 100%;
+  background: var(--frame); border-radius: 14px; overflow: hidden;
+  display: grid; place-items: center;
+}
+.finder video, .finder img.still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.brackets { position: absolute; inset: 7%; pointer-events: none; }
+.brackets i { position: absolute; width: 28px; height: 28px; border: 3px solid rgba(255,255,255,.85); }
+.brackets i:nth-child(1) { top: 0; left: 0; border-right: 0; border-bottom: 0; border-top-left-radius: 6px; }
+.brackets i:nth-child(2) { top: 0; right: 0; border-left: 0; border-bottom: 0; border-top-right-radius: 6px; }
+.brackets i:nth-child(3) { bottom: 0; left: 0; border-right: 0; border-top: 0; border-bottom-left-radius: 6px; }
+.brackets i:nth-child(4) { bottom: 0; right: 0; border-left: 0; border-top: 0; border-bottom-right-radius: 6px; }
+.finder.flash::after { content: ""; position: absolute; inset: 0; background: #fff; animation: flash .35s ease-out forwards; }
+@keyframes flash { from { opacity: .7 } to { opacity: 0 } }
+.idle { position: relative; z-index: 1; text-align: center; color: #c9d1de; padding: 24px; display: grid; gap: 14px; justify-items: center; max-width: 420px; }
+.idle p { margin: 0; }
+.hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 2;
+  font: 500 12px/1 var(--font-mono); color: #fff; background: rgba(0,0,0,.55); padding: 7px 10px; border-radius: 999px; white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; }
+
+.controls { display: grid; gap: 12px; margin-top: 14px; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+button, .btn {
+  font: 600 15px/1 var(--font-body); border-radius: 10px; padding: 12px 16px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+  display: inline-flex; align-items: center; gap: 8px;
+}
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+button.primary.big { padding: 14px 22px; font-size: 16px; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, label.btn:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+kbd { font: 500 11px/1 var(--font-mono); padding: 3px 5px; border-radius: 4px; border: 1px solid currentColor; opacity: .75; }
+select, textarea {
+  font: 14px/1.4 var(--font-body); color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0;
+}
+select { max-width: 100%; }
+textarea { width: 100%; resize: vertical; min-height: 44px; }
+.label { font: 500 11px/1 var(--font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.field { display: grid; gap: 6px; }
+.toggle { display: inline-flex; gap: 8px; align-items: center; font-weight: 500; cursor: pointer; }
+.toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
+.note { font-size: 13px; color: var(--muted); margin: 0; }
+.status { min-height: 1.4em; font-size: 13px; color: var(--muted); margin: 0; }
+.status.bad { color: var(--bad); }
+input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+
+/* Answer log */
+.log { display: grid; gap: 12px; }
+.log-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.log-head h2 { font: 600 1.1rem/1.2 var(--font-display); margin: 0; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 14px; }
+.card img { width: 88px; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; background: var(--frame); }
+.card .meta { font: 400 11px/1 var(--font-mono); color: var(--muted); display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; align-items: center; }
+.tag { padding: 3px 6px; border-radius: 4px; border: 1px solid var(--line); text-transform: uppercase; letter-spacing: .05em; }
+.tag.example { border-color: var(--warn); color: var(--warn); }
+.body { display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.body p { margin: 0; white-space: pre-wrap; }
+.q { font-weight: 600; }
+.q::before { content: "Q"; font: 600 11px/1 var(--font-mono); background: var(--mark); color: var(--mark-ink); padding: 3px 5px; border-radius: 3px; margin-right: 8px; vertical-align: 2px; }
+.a::before { content: "A"; font: 600 11px/1 var(--font-mono); background: var(--accent); color: var(--accent-ink); padding: 3px 5px; border-radius: 3px; margin-right: 8px; vertical-align: 2px; }
+.q + .a { margin-bottom: 6px; }
+.miss { color: var(--muted); font-style: italic; }
+.err { color: var(--bad); }
+.thinking { color: var(--muted); }
+.thinking::after { content: ""; display: inline-block; width: 1.2em; text-align: left; animation: dots 1.2s steps(4) infinite; }
+@keyframes dots { 0% { content: "" } 25% { content: "." } 50% { content: ".." } 75% { content: "..." } }
+@media (prefers-reduced-motion: reduce) { .thinking::after, .finder.flash::after { animation: none; } }
+@media (max-width: 420px) { .card { grid-template-columns: minmax(0, 1fr); } .card img { width: 100%; aspect-ratio: 16 / 9; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Webcam Q&amp;A</h1>
+    <span class="engine" id="engine" data-state="wait"><span class="dot"></span><span id="engineText">Connecting…</span></span>
+  </header>
+
+  <div class="grid">
+    <section aria-label="Camera">
+      <div class="finder" id="finder">
+        <video id="video" playsinline muted hidden></video>
+        <img class="still" id="still" alt="Last photo" hidden>
+        <div class="brackets" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <div class="idle" id="idle">
+          <p>Hold a printed or handwritten question inside the frame. Claude reads it and answers.</p>
+          <button class="primary big" id="startBtn" type="button">Start camera</button>
+        </div>
+        <div class="hint" id="hint" hidden>Fill the frame with the question</div>
+      </div>
+
+      <div class="controls">
+        <div class="row">
+          <button class="primary big" id="askBtn" type="button" disabled>Read &amp; answer <kbd>Space</kbd></button>
+          <button id="stopBtn" type="button" hidden>Stop</button>
+          <label class="btn" id="photoBtn" for="fileInput">Take or upload photo</label>
+          <input id="fileInput" type="file" accept="image/*" capture="environment">
+        </div>
+        <div class="row" id="camRow" hidden>
+          <label class="toggle" id="autoWrap"><input id="autoChk" type="checkbox"> Auto-answer when a new page is held still</label>
+          <select id="cameraSel" aria-label="Camera"></select>
+        </div>
+        <p class="note" id="autoNote" hidden>Auto mode sends a photo each time the view changes and settles, so every page you show costs one request.</p>
+        <div class="field">
+          <label class="label" for="ctxInput">Extra instructions (optional)</label>
+          <textarea id="ctxInput" rows="2" placeholder="e.g. Grade 10 chemistry. Show the working for math. Answer in French."></textarea>
+        </div>
+        <p class="status" id="status" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section class="log" aria-label="Answers">
+      <div class="log-head">
+        <h2>Answers</h2>
+        <button id="clearBtn" type="button" hidden>Clear</button>
+      </div>
+      <div id="answers">
+        <article class="card" id="exampleCard">
+          <img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 88 66'%3E%3Crect width='88' height='66' fill='%23f6f6f2'/%3E%3Cg fill='%23353a46'%3E%3Crect x='8' y='10' width='60' height='4' rx='2'/%3E%3Crect x='8' y='20' width='44' height='4' rx='2'/%3E%3Crect x='12' y='34' width='30' height='3' rx='1.5'/%3E%3Crect x='12' y='42' width='26' height='3' rx='1.5'/%3E%3Crect x='12' y='50' width='34' height='3' rx='1.5'/%3E%3C/g%3E%3C/svg%3E">
+          <div>
+            <div class="meta"><span class="tag example">Example</span><span>How answers appear</span></div>
+            <div class="body">
+              <p class="q">Which gas makes up most of Earth's atmosphere? A) Oxygen B) Nitrogen C) Argon D) Carbon dioxide</p>
+              <p class="a">B) Nitrogen. It is about 78% of dry air by volume; oxygen is about 21%.</p>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const video = $("video"), still = $("still"), finder = $("finder"), idle = $("idle"), hint = $("hint");
+  const startBtn = $("startBtn"), askBtn = $("askBtn"), stopBtn = $("stopBtn"), fileInput = $("fileInput"), photoBtn = $("photoBtn");
+  const camRow = $("camRow"), autoChk = $("autoChk"), autoWrap = $("autoWrap"), autoNote = $("autoNote"), cameraSel = $("cameraSel");
+  const ctxInput = $("ctxInput"), statusEl = $("status"), answers = $("answers"), clearBtn = $("clearBtn");
+  const engine = $("engine"), engineText = $("engineText");
+
+  const MAX_SIDE = 1568;          // Claude downsizes beyond this anyway; keeps text crisp without wasting upload
+  let backend = null;             // {kind: "artifact", sample} | {kind: "server"}
+  let stream = null, busy = false, ctl = null;
+
+  // ---------- prompt (one copy, used by both backends) ----------
+  function buildPrompt() {
+    const extra = ctxInput.value.trim().slice(0, 1000);
+    return [
+      "This is a photo from a webcam. Find every question written or printed in it: on paper, a book, a screen or a whiteboard.",
+      "For each question, write exactly two lines:",
+      "Q: the question as written, including any answer choices",
+      "A: the answer. For multiple choice, start with the letter. Then give one or two sentences of reasoning; for math, show the key steps.",
+      "Put a blank line between questions. Use plain text, no Markdown.",
+      "If part of a question is cut off, blurry or unreadable, say what you could not read instead of guessing.",
+      "If there is no question in the image, reply with NO_QUESTION followed by one short sentence on what you see and how to frame the question better.",
+      extra ? "\nExtra instructions from the person holding the camera:\n" + extra : "",
+    ].join("\n");
+  }
+
+  // ---------- status helpers ----------
+  function setStatus(msg, bad = false) { statusEl.textContent = msg || ""; statusEl.classList.toggle("bad", !!bad); }
+  function setEngine(state, text) { engine.dataset.state = state; engineText.textContent = text; }
+  function refreshAsk() { askBtn.disabled = busy || !backend || !stream; }
+
+  // ---------- choose who answers ----------
+  async function pickBackend() {
+    if (window.claude && typeof window.claude.use === "function") {
+      try {
+        const sample = await window.claude.use("sample");
+        if (sample) {
+          const lim = await sample.limits().catch(() => null);
+          if (lim && lim.images) return { kind: "artifact", sample };
+        }
+      } catch (_) { /* fall through */ }
+    }
+    if (location.protocol === "http:" || location.protocol === "https:") {
+      try {
+        const r = await fetch("api/health", { cache: "no-store" });
+        if (r.ok) { const j = await r.json(); if (j && j.ok) return { kind: "server", model: j.model }; }
+      } catch (_) { /* no server */ }
+    }
+    return null;
+  }
+
+  // ---------- camera ----------
+  const hasCamApi = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+
+  async function startCamera(deviceId) {
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    stream = null; refreshAsk();
+    const size = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+    const constraints = { audio: false, video: deviceId ? { deviceId: { exact: deviceId }, ...size } : { facingMode: { ideal: "environment" }, ...size } };
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (e) {
+      const name = e && e.name;
+      if (name === "NotAllowedError" || name === "SecurityError")
+        setStatus("Camera access was blocked. Allow the camera for this page, or use Take or upload photo.", true);
+      else if (name === "NotFoundError" || name === "OverconstrainedError")
+        setStatus("No camera found. Use Take or upload photo instead.", true);
+      else setStatus("Could not start the camera (" + (name || "unknown error") + "). Use Take or upload photo instead.", true);
+      return;
+    }
+    video.srcObject = stream;
+    video.hidden = false; still.hidden = true; idle.hidden = true; hint.hidden = false;
+    try { await video.play(); } catch (_) {}
+    const s = stream.getVideoTracks()[0].getSettings();
+    setStatus(s.width ? `Camera on (${s.width}×${s.height}). Hold the question steady and close enough to read.` : "Camera on.");
+    camRow.hidden = false;
+    autoWrap.hidden = !backend || backend.kind !== "server"; // auto mode only where it doesn't run on a timer against claude.ai limits
+    await listCameras(s.deviceId);
+    refreshAsk();
+    // The Start button just disappeared; put focus on the shutter so Space works straight away.
+    if (!askBtn.disabled) askBtn.focus({ preventScroll: true });
+  }
+
+  async function listCameras(currentId) {
+    try {
+      const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+      cameraSel.replaceChildren(...cams.map((c, i) => {
+        const o = document.createElement("option");
+        o.value = c.deviceId; o.textContent = c.label || "Camera " + (i + 1);
+        if (c.deviceId === currentId) o.selected = true;
+        return o;
+      }));
+      cameraSel.hidden = cams.length < 2;
+    } catch (_) { cameraSel.hidden = true; }
+  }
+
+  // ---------- image capture ----------
+  function drawScaled(source, w, h) {
+    const scale = Math.min(1, MAX_SIDE / Math.max(w, h));
+    const c = document.createElement("canvas");
+    c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+    c.getContext("2d").drawImage(source, 0, 0, c.width, c.height);
+    return c;
+  }
+  function thumbOf(canvas) {
+    const t = document.createElement("canvas");
+    const s = 240 / Math.max(canvas.width, canvas.height);
+    t.width = Math.round(canvas.width * s); t.height = Math.round(canvas.height * s);
+    t.getContext("2d").drawImage(canvas, 0, 0, t.width, t.height);
+    return t.toDataURL("image/jpeg", 0.7);
+  }
+  const toBlob = (c) => new Promise((res) => c.toBlob(res, "image/jpeg", 0.9));
+
+  function grabFrame() {
+    if (!video.videoWidth) return null;
+    finder.classList.remove("flash"); void finder.offsetWidth; finder.classList.add("flash");
+    return drawScaled(video, video.videoWidth, video.videoHeight);
+  }
+
+  async function canvasFromFile(file) {
+    const bmp = await createImageBitmap(file, { imageOrientation: "from-image" }).catch(() => createImageBitmap(file));
+    const c = drawScaled(bmp, bmp.width, bmp.height);
+    bmp.close && bmp.close();
+    return c;
+  }
+
+  // ---------- answer cards ----------
+  function newCard(thumb, label) {
+    const ex = $("exampleCard"); if (ex) ex.remove();
+    const card = document.createElement("article"); card.className = "card";
+    const img = document.createElement("img"); img.src = thumb; img.alt = "Captured photo";
+    const right = document.createElement("div");
+    const meta = document.createElement("div"); meta.className = "meta";
+    const time = document.createElement("span"); time.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    const tag = document.createElement("span"); tag.className = "tag"; tag.textContent = label;
+    meta.append(tag, time);
+    const body = document.createElement("div"); body.className = "body";
+    const p = document.createElement("p"); p.className = "thinking"; p.textContent = "Reading";
+    body.append(p);
+    right.append(meta, body); card.append(img, right);
+    answers.prepend(card); clearBtn.hidden = false;
+    return body;
+  }
+
+  function render(body, text, final) {
+    const t = text.trim();
+    if (/^NO_QUESTION\b/.test(t)) {
+      const p = document.createElement("p"); p.className = "miss";
+      p.textContent = "No question found. " + t.replace(/^NO_QUESTION[\s—:-]*/, "");
+      body.replaceChildren(p); return;
+    }
+    const nodes = [];
+    for (const raw of t.split(/\n/)) {
+      const line = raw.trim(); if (!line) continue;
+      const p = document.createElement("p");
+      const m = /^(Q|A)\s*[:.)]\s*(.*)$/.exec(line);
+      if (m) { p.className = m[1] === "Q" ? "q" : "a"; p.textContent = m[2]; }
+      else if (/^\[.*\]$/.test(line)) { p.className = "err"; p.textContent = line.slice(1, -1); }
+      else p.textContent = line;
+      nodes.push(p);
+    }
+    if (!final && !nodes.length) return;
+    body.replaceChildren(...nodes);
+  }
+
+  function renderError(body, msg) {
+    const p = document.createElement("p"); p.className = "err"; p.textContent = msg; body.append(p);
+    const th = body.querySelector(".thinking"); if (th) th.remove();
+  }
+
+  // ---------- asking ----------
+  const SAMPLE_ERRORS = {
+    not_granted: "Claude access wasn't allowed for this page. Reload and choose Allow to use it.",
+    sampling_disabled: "Claude isn't available on this account.",
+    images_unavailable: "This view can't send photos to Claude.",
+    rate_limited: "You've hit a usage limit. Wait a bit, then try again.",
+    image_rejected: "That photo couldn't be read. Try a JPEG or PNG under 20 MB.",
+    refused: "Claude declined to answer this one.",
+    session_expired: "Your claude.ai session expired. Sign in again.",
+    empty_completion: "Claude returned nothing. Try a clearer photo.",
+  };
+
+  async function ask(canvas, label) {
+    if (busy || !backend) return;
+    busy = true; refreshAsk(); stopBtn.hidden = false;
+    const blob = await toBlob(canvas);
+    const body = newCard(thumbOf(canvas), label);
+    const prompt = buildPrompt();
+    ctl = new AbortController();
+    let text = "";
+    setStatus("Reading the question…");
+    try {
+      if (backend.kind === "artifact") {
+        const r = await backend.sample(prompt, { images: [blob], signal: ctl.signal, cache: false, onText: (u) => { text = u.text; render(body, text, false); } });
+        text = r.text;
+        render(body, text, true);
+        if (r.truncated) renderError(body, "Answer cut off. Try one question at a time.");
+      } else {
+        const b64 = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
+        const resp = await fetch("api/ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ image: b64, prompt }), signal: ctl.signal });
+        if (!resp.ok) {
+          let msg = "Request failed (" + resp.status + ").";
+          try { const j = await resp.json(); if (j.error) msg = j.error; } catch (_) {}
+          throw { code: "server", message: msg };
+        }
+        const reader = resp.body.getReader(); const dec = new TextDecoder();
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          text += dec.decode(value, { stream: true });
+          render(body, text, false);
+        }
+        render(body, text, true);
+      }
+      setStatus(autoChk.checked ? "Watching for the next page…" : "Done. Show the next question and press Space.");
+    } catch (e) {
+      const aborted = (e && e.name === "AbortError") || (e && e.code === "cancelled");
+      if (aborted) { if (text) render(body, text, true); renderError(body, "Stopped."); setStatus("Stopped."); }
+      else {
+        if (e && e.text) render(body, e.text, true);
+        const msg = e && e.code === "server" ? e.message : (SAMPLE_ERRORS[e && e.code] || "Something went wrong reaching Claude. Try again.");
+        renderError(body, msg); setStatus(msg, true);
+        if (e && (e.code === "not_granted" || e.code === "sampling_disabled")) { backend = null; setEngine("bad", "Claude unavailable"); autoChk.checked = false; }
+      }
+    } finally {
+      busy = false; ctl = null; stopBtn.hidden = true; refreshAsk();
+    }
+  }
+
+  // ---------- auto mode: answer when a new page appears and is held still ----------
+  const SIG_W = 48, SIG_H = 27;
+  const sigCanvas = document.createElement("canvas"); sigCanvas.width = SIG_W; sigCanvas.height = SIG_H;
+  const sigCtx = sigCanvas.getContext("2d", { willReadFrequently: true });
+  let prevSig = null, lastAskedSig = null, stillTicks = 0, autoTimer = null;
+
+  function signature() {
+    sigCtx.drawImage(video, 0, 0, SIG_W, SIG_H);
+    const d = sigCtx.getImageData(0, 0, SIG_W, SIG_H).data;
+    const g = new Uint8Array(SIG_W * SIG_H);
+    for (let i = 0, j = 0; i < d.length; i += 4, j++) g[j] = (d[i] * 3 + d[i + 1] * 6 + d[i + 2]) / 10;
+    return g;
+  }
+  const diff = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
+
+  function autoTick() {
+    if (!stream || !video.videoWidth || busy || document.hidden) return;
+    const sig = signature();
+    if (prevSig) {
+      const motion = diff(sig, prevSig);
+      stillTicks = motion < 3.5 ? stillTicks + 1 : 0;
+      const changed = !lastAskedSig || diff(sig, lastAskedSig) > 10;
+      if (!changed) hint.textContent = "Show the next question";
+      else if (stillTicks < 4) hint.textContent = "Hold still…";
+      else {
+        lastAskedSig = sig; stillTicks = 0;
+        hint.textContent = "Reading…";
+        const c = grabFrame(); if (c) ask(c, "Auto");
+      }
+    }
+    prevSig = sig;
+  }
+  autoChk.addEventListener("change", () => {
+    clearInterval(autoTimer); autoTimer = null; prevSig = null; stillTicks = 0;
+    autoNote.hidden = !autoChk.checked;
+    if (autoChk.checked) { lastAskedSig = null; autoTimer = setInterval(autoTick, 400); setStatus("Auto mode on. Hold a question up and keep it still for a second."); }
+    else { hint.textContent = "Fill the frame with the question"; setStatus("Auto mode off."); }
+  });
+
+  // ---------- wiring ----------
+  startBtn.addEventListener("click", () => startCamera());
+  cameraSel.addEventListener("change", () => startCamera(cameraSel.value));
+  askBtn.addEventListener("click", () => { const c = grabFrame(); if (c) ask(c, "Camera"); });
+  stopBtn.addEventListener("click", () => ctl && ctl.abort());
+  clearBtn.addEventListener("click", () => { answers.replaceChildren(); clearBtn.hidden = true; });
+  fileInput.addEventListener("change", async () => {
+    const f = fileInput.files && fileInput.files[0]; fileInput.value = "";
+    if (!f) return;
+    if (!backend) { setStatus("Nothing to send the photo to yet. See the note at the top.", true); return; }
+    try {
+      const c = await canvasFromFile(f);
+      if (!stream) { still.src = c.toDataURL("image/jpeg", 0.85); still.hidden = false; idle.hidden = true; }
+      ask(c, "Photo");
+    } catch (_) { setStatus("That file couldn't be opened as an image.", true); }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.code !== "Space" || e.repeat) return;
+    const t = e.target; if (t && (t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.tagName === "INPUT" || t.tagName === "BUTTON")) return;
+    if (!askBtn.disabled) { e.preventDefault(); askBtn.click(); }
+  });
+  document.addEventListener("visibilitychange", () => { if (document.hidden && ctl && autoChk.checked) ctl.abort(); });
+
+  // ---------- boot ----------
+  // Inside a claude.ai viewer the frame refuses live camera access, so go straight to photo mode.
+  const inViewer = !!(window.claude && typeof window.claude.use === "function");
+  if (!hasCamApi || inViewer) {
+    startBtn.hidden = true; hint.hidden = true;
+    idle.querySelector("p").textContent = inViewer
+      ? "Live webcam isn't available on this hosted page. Snap a photo of the question below; on a phone it opens your camera. For hands-free webcam mode, run the local app."
+      : "Live camera isn't available here. Use Take or upload photo below; on a phone it opens the camera.";
+    photoBtn.classList.add("primary");
+  }
+  (async () => {
+    backend = await pickBackend();
+    if (!backend) {
+      setEngine("bad", "No answer engine");
+      setStatus("Claude isn't connected. Run the local server (npm start in webcam-qa) and open http://localhost:5177.", true);
+    } else if (backend.kind === "artifact") setEngine("ok", "Claude · your account");
+    else setEngine("ok", "Claude · local server");
+    refreshAsk();
+  })();
+})();
+</script>

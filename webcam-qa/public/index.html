@@ -118,7 +118,10 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .q { font-weight: 600; }
 .q::before { content: "Q"; font: 600 11px/1 var(--font-mono); background: var(--mark); color: var(--mark-ink); padding: 3px 5px; border-radius: 3px; margin-right: 8px; vertical-align: 2px; }
 .a::before { content: "A"; font: 600 11px/1 var(--font-mono); background: var(--accent); color: var(--accent-ink); padding: 3px 5px; border-radius: 3px; margin-right: 8px; vertical-align: 2px; }
-.q + .a { margin-bottom: 6px; }
+.a-block { display: grid; gap: 6px; margin-bottom: 10px; }
+.a-block:last-child { margin-bottom: 0; }
+.a-block p:not(.a) { padding-left: 27px; }
+.final { font-weight: 600; }
 .miss { color: var(--muted); font-style: italic; }
 .err { color: var(--bad); }
 .thinking { color: var(--muted); }
@@ -206,12 +209,25 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
   function buildPrompt() {
     const extra = ctxInput.value.trim().slice(0, 1000);
     return [
-      "This is a photo from a webcam. Find every question written or printed in it: on paper, a book, a screen or a whiteboard.",
-      "For each question, write exactly two lines:",
-      "Q: the question as written, including any answer choices",
-      "A: the answer. For multiple choice, start with the letter. Then give one or two sentences of reasoning; for math, show the key steps.",
-      "Put a blank line between questions. Use plain text, no Markdown.",
-      "If part of a question is cut off, blurry or unreadable, say what you could not read instead of guessing.",
+      "This is a photo from a webcam. Find every question or task in it that asks for an answer: printed, handwritten, on a screen or a whiteboard. Count instructions without a question mark too (\"Explain…\", \"Solve:\", \"Fill in the blank\", \"Label the diagram\").",
+      "",
+      "For each one, write:",
+      "Q: the question as written on one line, including its answer choices. Do not copy a long reading passage; refer to it in a few words.",
+      "A: the answer, in the form that question type calls for:",
+      "- Multiple choice: the letter and the option text, then one sentence on why. If more than one option is correct, list each.",
+      "- True/false: True or False, then one sentence on why.",
+      "- Fill in the blank: the missing word or words, then the completed sentence.",
+      "- Matching or ordering: one pair or item per line.",
+      "- Short answer: one to three sentences.",
+      "- Long answer, essay or \"explain/describe/discuss\": a complete answer. Follow any length or word count the question gives; otherwise write a few well-organized paragraphs with a clear main point.",
+      "- Math, physics, chemistry or any calculation: the working, one step per line, then a last line starting with \"Answer:\" giving the result with units.",
+      "- Code: the code with its indentation, then a line on how it works.",
+      "- Questions with parts (a), (b), …: answer each part on its own line, labelled.",
+      "- Anything else: answer it the way a strong student would.",
+      "Use any passage, table, graph or diagram in the photo as source material.",
+      "",
+      "Put a blank line between questions. Use plain text, no Markdown, and start no other line with \"Q:\" or \"A:\".",
+      "If part of a question is cut off, blurry or unreadable, or it depends on something not in the photo, say what is missing instead of guessing.",
       "If there is no question in the image, reply with NO_QUESTION followed by one short sentence on what you see and how to frame the question better.",
       extra ? "\nExtra instructions from the person holding the camera:\n" + extra : "",
     ].join("\n");
@@ -342,15 +358,21 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
       p.textContent = "No question found. " + t.replace(/^NO_QUESTION[\s—:-]*/, "");
       body.replaceChildren(p); return;
     }
+    // Lines after "A:" (paragraphs, working, code) stay grouped with that answer until the next "Q:".
     const nodes = [];
-    for (const raw of t.split(/\n/)) {
-      const line = raw.trim(); if (!line) continue;
-      const p = document.createElement("p");
-      const m = /^(Q|A)\s*[:.)]\s*(.*)$/.exec(line);
-      if (m) { p.className = m[1] === "Q" ? "q" : "a"; p.textContent = m[2]; }
-      else if (/^\[.*\]$/.test(line)) { p.className = "err"; p.textContent = line.slice(1, -1); }
-      else p.textContent = line;
-      nodes.push(p);
+    let block = null;
+    const para = (cls, txt) => { const p = document.createElement("p"); if (cls) p.className = cls; p.textContent = txt; return p; };
+    for (const raw of t.split("\n")) {
+      const line = raw.replace(/\s+$/, "");   // keep leading spaces: code indentation
+      if (!line.trim()) continue;
+      const m = /^\s*(Q|A):\s?(.*)$/.exec(line);
+      if (m && m[1] === "Q") { nodes.push(para("q", m[2])); block = null; }
+      else if (m && m[1] === "A") { block = document.createElement("div"); block.className = "a-block"; block.append(para("a", m[2])); nodes.push(block); }
+      else if (/^\[.*\]$/.test(line.trim())) { nodes.push(para("err", line.trim().slice(1, -1))); }
+      else {
+        const p = para(/^\s*(final answer|answer)\s*:/i.test(line) ? "final" : "", line);
+        if (block) block.append(p); else nodes.push(p);
+      }
     }
     if (!final && !nodes.length) return;
     body.replaceChildren(...nodes);

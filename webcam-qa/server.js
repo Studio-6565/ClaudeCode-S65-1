@@ -79,8 +79,10 @@ function explain(err) {
 }
 
 const GATE_PROMPT =
-  "This is a webcam photo. Is there a readable question in it that someone wants answered: printed, handwritten, " +
-  "or on a screen (quiz, homework, worksheet, flashcard, written question)? Reply with exactly YES or NO.";
+  "This is a webcam photo. Does it show a readable question or task that asks for an answer, printed, handwritten " +
+  "or on a screen? Count every kind: multiple choice, true/false, fill in the blank, matching, short or long answer, " +
+  "essay prompts, math problems, and instructions without a question mark such as \"Explain…\" or \"Solve:\". " +
+  "Reply with exactly YES or NO.";
 
 // Returns false only when the gate model is confident there is no question. Any gate failure
 // returns true so the main model still gets a look (and reports real errors such as a bad key).

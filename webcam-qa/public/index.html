@@ -274,6 +274,8 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
         setStatus("Camera access was blocked. Allow the camera for this page, or use Take or upload photo.", true);
       else if (name === "NotFoundError" || name === "OverconstrainedError")
         setStatus("No camera found. Use Take or upload photo instead.", true);
+      else if (name === "NotReadableError" || name === "AbortError")
+        setStatus("The camera is busy. Close Zoom, Teams, FaceTime or any other app or tab using it, then press Start camera.", true);
       else setStatus("Could not start the camera (" + (name || "unknown error") + "). Use Take or upload photo instead.", true);
       return;
     }

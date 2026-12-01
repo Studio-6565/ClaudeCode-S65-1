@@ -1,9 +1,9 @@
 # Webcam Q&A
 
-Hold a printed or handwritten question up to your webcam. Claude reads it and answers, streaming the answer as it writes.
+Hold a printed or handwritten question up to your webcam. Claude reads it and answers, streaming the answer as it writes. No clicks needed.
 
-- **Read & answer** (or press <kbd>Space</kbd>) snaps the current frame and sends it.
-- **Auto-answer** watches the camera and sends a frame each time a *new* page appears and is held still for about 1.5 s. Each page costs one API request.
+- **Hands-free (on by default):** the camera starts when the page opens. When something new comes into view and is held still for about a second, a fast check (Claude Haiku) looks for a question. Only frames that have one get a full answer. Holding the same page, sitting in front of the camera or fidgeting doesn't trigger new requests, and a repeat of the last question is dropped. Turning it off is remembered.
+- **Read & answer** (or press <kbd>Space</kbd>) snaps the current frame and answers it right away.
 - **Take or upload photo** works without a webcam; on a phone it opens the camera.
 - **Extra instructions** are added to every request (grade level, language, "show working", etc.).
 
@@ -17,7 +17,7 @@ npm install
 ANTHROPIC_API_KEY=sk-ant-... npm start
 ```
 
-Open http://localhost:5177 and click **Start camera**.
+Open http://localhost:5177 and allow the camera the first time. After that it starts watching on its own.
 
 Optional environment variables:
 
@@ -25,6 +25,7 @@ Optional environment variables:
 |---|---|---|
 | `MODEL` | `claude-opus-5-5` | Any Claude model with vision. |
 | `EFFORT` | `medium` | `low` is faster and cheaper; `high` for hard math. |
+| `GATE_MODEL` | `claude-haiku-5-5` | The fast "is there a question?" check in hands-free mode. `off` sends every settled frame to `MODEL`. |
 | `PORT` | `5177` | |
 | `HOST` | `127.0.0.1` | Leave it on loopback. Anyone who can reach the port spends your credits. |
 

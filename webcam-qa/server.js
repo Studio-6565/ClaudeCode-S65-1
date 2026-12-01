@@ -14,6 +14,10 @@ const PORT = Number(process.env.PORT || 5177);
 const HOST = process.env.HOST || "127.0.0.1";
 const MODEL = process.env.MODEL || "claude-opus-5-5";
 const EFFORT = process.env.EFFORT || "medium"; // low | medium | high | xhigh | max
+// Hands-free mode asks a fast, cheap model "is there a question in view?" before paying for a
+// full answer, so pointing the camera at your face or the room costs a fraction of a cent.
+// Set GATE_MODEL=off to send every settled frame straight to MODEL.
+const GATE_MODEL = process.env.GATE_MODEL || "claude-haiku-5-5";
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const MAX_PROMPT_CHARS = 8000;
@@ -74,6 +78,38 @@ function explain(err) {
   return [500, err?.message || "Unexpected server error."];
 }
 
+const GATE_PROMPT =
+  "This is a webcam photo. Is there a readable question in it that someone wants answered: printed, handwritten, " +
+  "or on a screen (quiz, homework, worksheet, flashcard, written question)? Reply with exactly YES or NO.";
+
+// Returns false only when the gate model is confident there is no question. Any gate failure
+// returns true so the main model still gets a look (and reports real errors such as a bad key).
+async function hasQuestion(image) {
+  if (GATE_MODEL === "off") return true;
+  try {
+    const msg = await client.messages.create({
+      model: GATE_MODEL,
+      max_tokens: 64,
+      thinking: { type: "disabled" },
+      output_config: { effort: "low" },
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "image", source: { type: "base64", media_type: "image/jpeg", data: image } },
+            { type: "text", text: GATE_PROMPT },
+          ],
+        },
+      ],
+    });
+    const text = msg.content.map((b) => (b.type === "text" ? b.text : "")).join("").trim().toUpperCase();
+    return !text.startsWith("NO");
+  } catch (err) {
+    console.warn(`[gate] ${err?.message || err}; sending frame to ${MODEL} anyway`);
+    return true;
+  }
+}
+
 async function handleAsk(req, res) {
   if (!isSameOrigin(req)) return sendJson(res, 403, { error: "Cross-origin requests are not allowed." });
   if (!String(req.headers["content-type"] || "").startsWith("application/json"))
@@ -86,11 +122,16 @@ async function handleAsk(req, res) {
     return sendJson(res, err.status || 400, { error: err.status ? err.message : "Invalid JSON." });
   }
 
-  const { image, prompt } = body ?? {};
+  const { image, prompt, mode } = body ?? {};
   if (typeof image !== "string" || !/^[A-Za-z0-9+/=]+$/.test(image))
     return sendJson(res, 400, { error: "Missing or malformed image (expected base64 JPEG)." });
   if (typeof prompt !== "string" || !prompt.trim() || prompt.length > MAX_PROMPT_CHARS)
     return sendJson(res, 400, { error: "Missing or oversized prompt." });
+
+  if (mode === "auto" && !(await hasQuestion(image))) {
+    res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+    return res.end("NO_QUESTION — No question in view.");
+  }
 
   const stream = client.beta.messages.stream({
     model: MODEL,
@@ -158,7 +199,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   try {
     if (req.method === "GET" && url.pathname === "/api/health")
-      return sendJson(res, 200, { ok: true, model: MODEL, effort: EFFORT });
+      return sendJson(res, 200, { ok: true, model: MODEL, effort: EFFORT, gate: GATE_MODEL });
     if (req.method === "POST" && url.pathname === "/api/ask") return await handleAsk(req, res);
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
       // index.html is written without a doctype so the same file can also be published as a
@@ -182,5 +223,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Webcam Q&A running at http://localhost:${PORT}  (model: ${MODEL}, effort: ${EFFORT})`);
+  console.log(
+    `Webcam Q&A running at http://localhost:${PORT}  (model: ${MODEL}, effort: ${EFFORT}, hands-free check: ${GATE_MODEL})`,
+  );
 });

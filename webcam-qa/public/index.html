@@ -155,10 +155,10 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
           <input id="fileInput" type="file" accept="image/*" capture="environment">
         </div>
         <div class="row" id="camRow" hidden>
-          <label class="toggle" id="autoWrap"><input id="autoChk" type="checkbox"> Auto-answer when a new page is held still</label>
+          <label class="toggle" id="autoWrap"><input id="autoChk" type="checkbox"> Hands-free: answer any question I hold up</label>
           <select id="cameraSel" aria-label="Camera"></select>
         </div>
-        <p class="note" id="autoNote" hidden>Auto mode sends a photo each time the view changes and settles, so every page you show costs one request.</p>
+        <p class="note" id="autoNote" hidden>Each time the view changes and settles, a quick check looks for a question. Only frames with a question get a full answer.</p>
         <div class="field">
           <label class="label" for="ctxInput">Extra instructions (optional)</label>
           <textarea id="ctxInput" rows="2" placeholder="e.g. Grade 10 chemistry. Show the working for math. Answer in French."></textarea>
@@ -375,56 +375,85 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
 
   async function ask(canvas, label) {
     if (busy || !backend) return;
+    const auto = label === "Auto";
     busy = true; refreshAsk(); stopBtn.hidden = false;
     const blob = await toBlob(canvas);
-    const body = newCard(thumbOf(canvas), label);
+    const thumb = thumbOf(canvas);
+    // Hands-free frames only get a card once we know there is a question in them.
+    let body = null;
+    const card = () => body || (body = newCard(thumb, label));
+    if (!auto) card();
+    const isNoQ = (t) => /^NO_QUESTION\b/.test(t.trim());
+    const maybeNoQ = (t) => { const s = t.trim(); return s.length < 11 && "NO_QUESTION".startsWith(s); };
+    const show = (t, final) => {
+      if (auto && (isNoQ(t) || (!final && maybeNoQ(t)))) return;
+      render(card(), t, final);
+    };
     const prompt = buildPrompt();
     ctl = new AbortController();
     let text = "";
-    setStatus("Reading the question…");
+    setStatus(auto ? "Checking for a question…" : "Reading the question…");
     try {
       if (backend.kind === "artifact") {
-        const r = await backend.sample(prompt, { images: [blob], signal: ctl.signal, cache: false, onText: (u) => { text = u.text; render(body, text, false); } });
+        const r = await backend.sample(prompt, { images: [blob], signal: ctl.signal, cache: false, onText: (u) => { text = u.text; show(text, false); } });
         text = r.text;
-        render(body, text, true);
-        if (r.truncated) renderError(body, "Answer cut off. Try one question at a time.");
+        show(text, true);
+        if (r.truncated) renderError(card(), "Answer cut off. Try one question at a time.");
       } else {
         const b64 = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
-        const resp = await fetch("api/ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ image: b64, prompt }), signal: ctl.signal });
+        const resp = await fetch("api/ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ image: b64, prompt, mode: auto ? "auto" : "manual" }), signal: ctl.signal });
         if (!resp.ok) {
           let msg = "Request failed (" + resp.status + ").";
           try { const j = await resp.json(); if (j.error) msg = j.error; } catch (_) {}
-          throw { code: "server", message: msg };
+          throw { code: "server", status: resp.status, message: msg };
         }
         const reader = resp.body.getReader(); const dec = new TextDecoder();
         for (;;) {
           const { value, done } = await reader.read();
           if (done) break;
           text += dec.decode(value, { stream: true });
-          render(body, text, false);
+          show(text, false);
         }
-        render(body, text, true);
+        show(text, true);
       }
-      setStatus(autoChk.checked ? "Watching for the next page…" : "Done. Show the next question and press Space.");
+      if (auto && isNoQ(text)) { hint.textContent = "No question in view"; setStatus("Watching. Hold a question up to the camera."); }
+      else if (auto && body && isRepeat(body)) { body.closest(".card").remove(); hint.textContent = "Already answered"; setStatus("That question is already answered below. Show the next one."); }
+      else setStatus(autoChk.checked ? "Answered. Watching for the next question…" : "Done. Show the next question and press Space.");
     } catch (e) {
       const aborted = (e && e.name === "AbortError") || (e && e.code === "cancelled");
-      if (aborted) { if (text) render(body, text, true); renderError(body, "Stopped."); setStatus("Stopped."); }
+      if (aborted) { if (body) { if (text) show(text, true); renderError(body, "Stopped."); } setStatus("Stopped."); }
       else {
-        if (e && e.text) render(body, e.text, true);
         const msg = e && e.code === "server" ? e.message : (SAMPLE_ERRORS[e && e.code] || "Something went wrong reaching Claude. Try again.");
-        renderError(body, msg); setStatus(msg, true);
-        if (e && (e.code === "not_granted" || e.code === "sampling_disabled")) { backend = null; setEngine("bad", "Claude unavailable"); autoChk.checked = false; }
+        if (body || !auto) { if (e && e.text) render(card(), e.text, true); renderError(card(), msg); }
+        setStatus(msg, true);
+        // A bad key or a rejected request will fail the same way on every frame: stop watching.
+        if (auto && e && e.code === "server" && [400, 401, 403, 413, 415].includes(e.status)) stopAuto();
+        if (e && (e.code === "not_granted" || e.code === "sampling_disabled")) { backend = null; setEngine("bad", "Claude unavailable"); stopAuto(); }
       }
     } finally {
-      busy = false; ctl = null; stopBtn.hidden = true; refreshAsk();
+      busy = false; ctl = null; stopBtn.hidden = true; lastAskEnd = Date.now(); refreshAsk();
     }
+  }
+
+  // Hands-free re-checks after someone shifts in their seat can land on the same page again;
+  // drop the card if its questions match the previous answer's.
+  const questionsOf = (el) => [...el.querySelectorAll(".q")].map((q) => q.textContent.toLowerCase().replace(/\W+/g, " ").trim()).join("|");
+  function isRepeat(body) {
+    const mine = questionsOf(body);
+    if (!mine) return false;
+    const prev = body.closest(".card").nextElementSibling;
+    return !!prev && prev.classList.contains("card") && questionsOf(prev) === mine;
   }
 
   // ---------- auto mode: answer when a new page appears and is held still ----------
   const SIG_W = 48, SIG_H = 27;
   const sigCanvas = document.createElement("canvas"); sigCanvas.width = SIG_W; sigCanvas.height = SIG_H;
   const sigCtx = sigCanvas.getContext("2d", { willReadFrequently: true });
-  let prevSig = null, lastAskedSig = null, stillTicks = 0, autoTimer = null;
+  // Tuned on measured values: a hand-held page jitters at about 3–7, a page swap or a hand moving
+  // through the frame is 15+. Comparing pages to each other doesn't work because two worksheets
+  // look alike at this size, so a new question is detected as "big movement, then settled".
+  const STILL_BELOW = 8, BIG_ABOVE = 15, STILL_TICKS = 3, SAME_SCENE_BELOW = 5, COOLDOWN_MS = 2000;
+  let prevSig = null, lastAskedSig = null, stillTicks = 0, sawBigMotion = false, lastAskEnd = 0, autoTimer = null;
 
   function signature() {
     sigCtx.drawImage(video, 0, 0, SIG_W, SIG_H);
@@ -440,23 +469,33 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
     const sig = signature();
     if (prevSig) {
       const motion = diff(sig, prevSig);
-      stillTicks = motion < 3.5 ? stillTicks + 1 : 0;
-      const changed = !lastAskedSig || diff(sig, lastAskedSig) > 10;
-      if (!changed) hint.textContent = "Show the next question";
-      else if (stillTicks < 4) hint.textContent = "Hold still…";
+      if (motion > BIG_ABOVE) sawBigMotion = true;
+      stillTicks = motion < STILL_BELOW ? stillTicks + 1 : 0;
+      const pending = !lastAskedSig || (sawBigMotion && diff(sig, lastAskedSig) > SAME_SCENE_BELOW);
+      if (!pending) {
+        // Settled back on the page that was already handled: forget the movement.
+        if (stillTicks >= STILL_TICKS) sawBigMotion = false;
+        if (hint.textContent === "Looking…" || hint.textContent === "Hold still…") hint.textContent = "Watching for a question";
+      }
+      else if (stillTicks < STILL_TICKS || Date.now() - lastAskEnd < COOLDOWN_MS) hint.textContent = "Hold still…";
       else {
-        lastAskedSig = sig; stillTicks = 0;
-        hint.textContent = "Reading…";
+        lastAskedSig = sig; stillTicks = 0; sawBigMotion = false;
+        hint.textContent = "Looking…";
         const c = grabFrame(); if (c) ask(c, "Auto");
       }
     }
     prevSig = sig;
   }
-  autoChk.addEventListener("change", () => {
+  function applyAuto() {
     clearInterval(autoTimer); autoTimer = null; prevSig = null; stillTicks = 0;
     autoNote.hidden = !autoChk.checked;
-    if (autoChk.checked) { lastAskedSig = null; autoTimer = setInterval(autoTick, 400); setStatus("Auto mode on. Hold a question up and keep it still for a second."); }
-    else { hint.textContent = "Fill the frame with the question"; setStatus("Auto mode off."); }
+    if (autoChk.checked) { lastAskedSig = null; autoTimer = setInterval(autoTick, 400); hint.textContent = "Watching for a question"; setStatus("Hands-free on. Hold a question up and keep it still for a second."); }
+    else { hint.textContent = "Fill the frame with the question"; setStatus("Hands-free off. Press Space to answer."); }
+  }
+  function stopAuto() { if (autoChk.checked) { autoChk.checked = false; applyAuto(); } }
+  autoChk.addEventListener("change", () => {
+    try { localStorage.setItem("wqa-auto", autoChk.checked ? "on" : "off"); } catch (_) {}
+    applyAuto();
   });
 
   // ---------- wiring ----------
@@ -500,6 +539,14 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
     } else if (backend.kind === "artifact") setEngine("ok", "Claude · your account");
     else setEngine("ok", "Claude · local server");
     refreshAsk();
+    // Local app: start watching right away. The browser asks for camera permission the first time;
+    // if that is refused, the Start camera button stays on screen.
+    if (backend && backend.kind === "server" && hasCamApi && !inViewer) {
+      let autoPref = true;
+      try { autoPref = localStorage.getItem("wqa-auto") !== "off"; } catch (_) {}
+      await startCamera();
+      if (stream && autoPref) { autoChk.checked = true; applyAuto(); }
+    }
   })();
 })();
 </script>

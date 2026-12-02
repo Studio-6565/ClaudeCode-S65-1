@@ -97,6 +97,8 @@ select { max-width: 100%; }
 textarea { width: 100%; resize: vertical; min-height: 44px; }
 .label { font: 500 11px/1 var(--font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .field { display: grid; gap: 6px; }
+.cam { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.cam select { min-width: 0; }
 .toggle { display: inline-flex; gap: 8px; align-items: center; font-weight: 500; cursor: pointer; }
 .toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
 .note { font-size: 13px; color: var(--muted); margin: 0; }
@@ -159,7 +161,7 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
         </div>
         <div class="row" id="camRow" hidden>
           <label class="toggle" id="autoWrap"><input id="autoChk" type="checkbox"> Hands-free: answer any question I hold up</label>
-          <select id="cameraSel" aria-label="Camera"></select>
+          <label class="cam" id="camWrap" hidden><span class="label">Camera</span><select id="cameraSel"></select></label>
         </div>
         <p class="note" id="autoNote" hidden>Each time the view changes and settles, a quick check looks for a question. Only frames with a question get a full answer.</p>
         <div class="field">
@@ -262,6 +264,8 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
   const hasCamApi = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 
   async function startCamera(deviceId) {
+    // No camera named: use the one picked last time, if it's still plugged in.
+    if (!deviceId) { try { deviceId = localStorage.getItem("wqa-camera") || ""; } catch (_) { deviceId = ""; } }
     if (stream) stream.getTracks().forEach((t) => t.stop());
     stream = null; refreshAsk();
     const size = { width: { ideal: 1920 }, height: { ideal: 1080 } };
@@ -270,6 +274,11 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
       stream = await navigator.mediaDevices.getUserMedia(constraints);
     } catch (e) {
       const name = e && e.name;
+      if (deviceId && (name === "OverconstrainedError" || name === "NotFoundError")) {
+        // The saved camera was unplugged: forget it and fall back to the default one.
+        try { localStorage.removeItem("wqa-camera"); } catch (_) {}
+        return startCamera("");
+      }
       if (name === "NotAllowedError" || name === "SecurityError")
         setStatus("Camera access was blocked. Allow the camera for this page, or use Take or upload photo.", true);
       else if (name === "NotFoundError" || name === "OverconstrainedError")
@@ -301,8 +310,17 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
         if (c.deviceId === currentId) o.selected = true;
         return o;
       }));
-      cameraSel.hidden = cams.length < 2;
-    } catch (_) { cameraSel.hidden = true; }
+      $("camWrap").hidden = cams.length < 2;
+    } catch (_) { $("camWrap").hidden = true; }
+  }
+  // A webcam or iPhone camera connected or removed while the app is open.
+  if (hasCamApi && navigator.mediaDevices.addEventListener) {
+    navigator.mediaDevices.addEventListener("devicechange", () => {
+      if (!stream) return;
+      const live = stream.getVideoTracks()[0];
+      if (live && live.readyState === "ended") startCamera("");  // the camera in use was unplugged
+      else listCameras(live && live.getSettings().deviceId);
+    });
   }
 
   // ---------- image capture ----------
@@ -524,7 +542,10 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
 
   // ---------- wiring ----------
   startBtn.addEventListener("click", () => startCamera());
-  cameraSel.addEventListener("change", () => startCamera(cameraSel.value));
+  cameraSel.addEventListener("change", () => {
+    try { localStorage.setItem("wqa-camera", cameraSel.value); } catch (_) {}
+    startCamera(cameraSel.value);
+  });
   askBtn.addEventListener("click", () => { const c = grabFrame(); if (c) ask(c, "Camera"); });
   stopBtn.addEventListener("click", () => ctl && ctl.abort());
   clearBtn.addEventListener("click", () => { answers.replaceChildren(); clearBtn.hidden = true; });

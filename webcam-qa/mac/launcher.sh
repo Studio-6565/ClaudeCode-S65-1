@@ -59,6 +59,11 @@ NODE="$(find_node)" || {
   open "https://nodejs.org"
   exit 1
 }
+if ! "$NODE" -v >/dev/null 2>&1; then
+  alert "Node.js is installed but can't run on this version of macOS. Install an older Node.js: for macOS 11–13 use the .pkg at nodejs.org/dist/latest-v22.x, for macOS 10.15 use nodejs.org/dist/latest-v20.x. Then open Webcam Q&A again."
+  open "https://nodejs.org/dist/latest-v22.x/"
+  exit 1
+fi
 NODE_MAJOR="$("$NODE" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
 if [ "$NODE_MAJOR" -lt 20 ]; then
   alert "Webcam Q&A needs Node.js 20 or newer (you have $("$NODE" -v)). Install the LTS version from nodejs.org, then open Webcam Q&A again."

@@ -21,6 +21,19 @@ say() { printf '%s\n' "$*"; }
 
 command -v node >/dev/null 2>&1 || { say "Node.js isn't installed. Get the LTS version from https://nodejs.org, then run this again."; exit 1; }
 command -v npm >/dev/null 2>&1 || { say "npm is missing. Reinstall Node.js from https://nodejs.org, then run this again."; exit 1; }
+if ! node -v >/dev/null 2>&1; then
+  say "Node.js is installed but can't run on this version of macOS ($(sw_vers -productVersion 2>/dev/null || echo unknown))."
+  say "That happens when the Node.js download is newer than the Mac supports. Install an older one:"
+  say "  macOS 11, 12 or 13:  https://nodejs.org/dist/latest-v22.x/  (the .pkg file)"
+  say "  macOS 10.15:         https://nodejs.org/dist/latest-v20.x/  (the .pkg file)"
+  say "Then quit Terminal, open it again and run this again."
+  exit 1
+fi
+NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
+if [ "$NODE_MAJOR" -lt 20 ]; then
+  say "Webcam Q&A needs Node.js 20 or newer; this Mac has $(node -v). Install the LTS version from https://nodejs.org, then run this again."
+  exit 1
+fi
 
 say "Installing what the app needs…"
 (cd "$SRC" && npm install --omit=dev --no-audit --no-fund --silent)

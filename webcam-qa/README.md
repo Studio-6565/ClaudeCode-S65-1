@@ -20,10 +20,13 @@ That puts **Webcam Q&A** in your Applications folder. From then on, double-click
 - The first time, it asks for your Anthropic API key, checks it with Anthropic, and saves it in your Mac's Keychain.
 - It starts the server in the background and opens the app in its own window (Chrome, Edge or Brave if installed, otherwise your default browser).
 - Closing the window stops the server after about 25 seconds.
+- To use a different key, click **API key** at the top right of the window. The new key is checked with Anthropic before it replaces the old one, and it's saved in the Keychain for next time.
 - If the key stops working (revoked or out of credit), it asks for a new one the next time you open it.
 - Logs: `~/Library/Logs/WebcamQA.log`.
 
-The app is built on your Mac rather than downloaded ready-made because macOS blocks downloaded apps that aren't signed with a paid Apple Developer account. Run `make-app.sh` again after downloading a newer version.
+The app is built on your Mac rather than downloaded ready-made because macOS blocks downloaded apps that aren't signed with a paid Apple Developer account.
+
+**Updating to a newer version:** download and unzip the new code, then run `bash mac/make-app.sh` from its `webcam-qa` folder. It replaces the old app (no need to delete it first), stops a copy that's still running in the background, and keeps your saved key. Node.js doesn't need reinstalling.
 
 To remove the saved key: `security delete-generic-password -s webcam-qa`.
 

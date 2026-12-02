@@ -54,6 +54,15 @@ h1 { font: 700 clamp(1.5rem, 3.5vw, 2rem)/1.1 var(--font-display); margin: 0; le
 .engine[data-state="ok"] .dot { background: var(--ok); }
 .engine[data-state="bad"] .dot { background: var(--bad); }
 
+.head-right { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+button.small { padding: 8px 12px; font-size: 13px; border-radius: 8px; }
+dialog { border: 1px solid var(--line); border-radius: 14px; padding: 0; background: var(--surface); color: var(--ink); width: min(440px, calc(100vw - 32px)); }
+dialog::backdrop { background: rgba(10, 14, 22, .55); }
+.dlg { display: grid; gap: 14px; padding: 22px; }
+.dlg h2 { font: 600 1.2rem/1.2 var(--font-display); margin: 0; }
+.dlg input[type=password], .dlg input[type=text] { font: 14px/1.4 var(--font-mono); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; width: 100%; min-width: 0; }
+.dlg-actions { justify-content: flex-end; }
+.status.ok { color: var(--ok); }
 .grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 @media (max-width: 860px) { .grid { grid-template-columns: minmax(0, 1fr); } }
 
@@ -70,10 +79,8 @@ h1 { font: 700 clamp(1.5rem, 3.5vw, 2rem)/1.1 var(--font-display); margin: 0; le
 .brackets i:nth-child(2) { top: 0; right: 0; border-left: 0; border-bottom: 0; border-top-right-radius: 6px; }
 .brackets i:nth-child(3) { bottom: 0; left: 0; border-right: 0; border-top: 0; border-bottom-left-radius: 6px; }
 .brackets i:nth-child(4) { bottom: 0; right: 0; border-left: 0; border-top: 0; border-bottom-right-radius: 6px; }
-/* Shutter flash. Invisible unless the animation runs, so with Reduce motion it can never cover the camera. */
-.finder::after { content: ""; position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
-.finder.flash::after { animation: flash .35s ease-out; }
-@keyframes flash { from { opacity: .7 } to { opacity: 0 } }
+/* Capture cue: the corner brackets light up. Nothing is ever drawn over the camera picture. */
+.finder.flash .brackets i { border-color: #ffd34d; }
 .idle { position: relative; z-index: 1; text-align: center; color: #c9d1de; padding: 24px; display: grid; gap: 14px; justify-items: center; max-width: 420px; }
 .idle p { margin: 0; }
 .hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 2;
@@ -131,15 +138,35 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .thinking { color: var(--muted); }
 .thinking::after { content: ""; display: inline-block; width: 1.2em; text-align: left; animation: dots 1.2s steps(4) infinite; }
 @keyframes dots { 0% { content: "" } 25% { content: "." } 50% { content: ".." } 75% { content: "..." } }
-@media (prefers-reduced-motion: reduce) { .thinking::after, .finder.flash::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .thinking::after { animation: none; } }
 @media (max-width: 420px) { .card { grid-template-columns: minmax(0, 1fr); } .card img { width: 100%; aspect-ratio: 16 / 9; } }
 </style>
 
 <div class="wrap">
   <header>
     <h1>Webcam Q&amp;A</h1>
-    <span class="engine" id="engine" data-state="wait"><span class="dot"></span><span id="engineText">Connecting…</span></span>
+    <div class="head-right">
+      <span class="engine" id="engine" data-state="wait"><span class="dot"></span><span id="engineText">Connecting…</span></span>
+      <button class="small" id="keyBtn" type="button" hidden>API key</button>
+    </div>
   </header>
+
+  <dialog id="keyDlg" aria-labelledby="keyTitle">
+    <form id="keyForm" class="dlg">
+      <h2 id="keyTitle">Change API key</h2>
+      <p class="note">Paste a key from console.anthropic.com → API Keys. It's checked with Anthropic, then replaces the key saved on this Mac.</p>
+      <div class="field">
+        <label class="label" for="keyInput">New API key</label>
+        <input id="keyInput" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-api…" required>
+      </div>
+      <label class="toggle"><input id="keyShow" type="checkbox"> Show key</label>
+      <p class="status" id="keyMsg" role="status" aria-live="polite"></p>
+      <div class="row dlg-actions">
+        <button type="button" id="keyCancel">Cancel</button>
+        <button type="submit" class="primary" id="keySave">Check &amp; save</button>
+      </div>
+    </form>
+  </dialog>
 
   <div class="grid">
     <section aria-label="Camera">
@@ -238,7 +265,7 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
   }
 
   // ---------- status helpers ----------
-  function setStatus(msg, bad = false) { statusEl.textContent = msg || ""; statusEl.classList.toggle("bad", !!bad); }
+  function setStatus(msg, bad = false) { statusEl.textContent = msg || ""; statusEl.classList.toggle("bad", !!bad); statusEl.classList.remove("ok"); }
   function setEngine(state, text) { engine.dataset.state = state; engineText.textContent = text; }
   function refreshAsk() { askBtn.disabled = busy || !backend || !stream; }
 
@@ -344,8 +371,9 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
 
   function grabFrame() {
     if (!video.videoWidth) return null;
-    finder.classList.remove("flash"); void finder.offsetWidth; finder.classList.add("flash");
-    setTimeout(() => finder.classList.remove("flash"), 400);
+    finder.classList.add("flash");
+    clearTimeout(grabFrame.t);
+    grabFrame.t = setTimeout(() => finder.classList.remove("flash"), 400);
     return drawScaled(video, video.videoWidth, video.videoHeight);
   }
 
@@ -543,6 +571,37 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
     applyAuto();
   });
 
+  // ---------- change API key (local app only) ----------
+  const keyBtn = $("keyBtn"), keyDlg = $("keyDlg"), keyForm = $("keyForm"), keyInput = $("keyInput");
+  const keyShow = $("keyShow"), keyMsg = $("keyMsg"), keySave = $("keySave");
+  function closeKeyDlg() { keyInput.value = ""; keyShow.checked = false; keyInput.type = "password"; keyMsg.textContent = ""; if (keyDlg.open) keyDlg.close(); }
+  keyBtn.addEventListener("click", () => {
+    keyMsg.textContent = ""; keyMsg.className = "status";
+    if (typeof keyDlg.showModal === "function") keyDlg.showModal(); else keyDlg.setAttribute("open", "");
+    keyInput.focus();
+  });
+  $("keyCancel").addEventListener("click", closeKeyDlg);
+  keyDlg.addEventListener("close", () => { keyInput.value = ""; });
+  keyShow.addEventListener("change", () => { keyInput.type = keyShow.checked ? "text" : "password"; });
+  keyForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const key = keyInput.value.trim();
+    if (!key) return;
+    keySave.disabled = true; keyMsg.className = "status"; keyMsg.textContent = "Checking the key with Anthropic…";
+    try {
+      const r = await fetch("api/key", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key }) });
+      let j = {}; try { j = await r.json(); } catch (_) {}
+      if (!r.ok) { keyMsg.className = "status bad"; keyMsg.textContent = j.error || "Couldn't save the key (" + r.status + ")."; return; }
+      closeKeyDlg();
+      setStatus(j.message || "New API key saved."); statusEl.classList.add("ok");
+      setEngine("ok", "Claude · local server");
+    } catch (_) {
+      keyMsg.className = "status bad"; keyMsg.textContent = "Couldn't reach the app's server. Is Webcam Q&A still running?";
+    } finally {
+      keySave.disabled = false;
+    }
+  });
+
   // ---------- wiring ----------
   startBtn.addEventListener("click", () => startCamera());
   cameraSel.addEventListener("change", () => {
@@ -588,6 +647,7 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
     else setEngine("ok", "Claude · local server");
     refreshAsk();
     if (backend && backend.kind === "server") {
+      keyBtn.hidden = false;
       // Lets the Mac app stop its background server when this window closes (ignored otherwise).
       setInterval(() => { fetch("api/ping", { cache: "no-store" }).catch(() => {}); }, 10000);
       addEventListener("pagehide", () => { try { navigator.sendBeacon("api/bye"); } catch (_) {} });

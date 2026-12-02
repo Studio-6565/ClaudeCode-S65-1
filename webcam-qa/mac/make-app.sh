@@ -38,6 +38,16 @@ fi
 say "Installing what the app needs…"
 (cd "$SRC" && npm install --omit=dev --no-audit --no-fund --silent)
 
+# An older copy may still be running in the background (it stops ~25 s after its window
+# closes). Stop it now so the first launch of the new build doesn't reuse it.
+OLD_PID="$(curl -fsS --max-time 1 http://127.0.0.1:5177/api/health 2>/dev/null | sed -n 's/.*"pid":\([0-9]*\).*/\1/p' || true)"
+if [ -z "$OLD_PID" ] && command -v lsof >/dev/null 2>&1; then # older builds don't report their pid
+  for p in $(lsof -nP -iTCP:5177 -sTCP:LISTEN -t 2>/dev/null); do
+    case "$(ps -p "$p" -o command= 2>/dev/null)" in *node*server.js*) OLD_PID="$OLD_PID $p" ;; esac
+  done
+fi
+if [ -n "$OLD_PID" ]; then say "Stopping the copy that's still running…"; kill $OLD_PID 2>/dev/null || true; sleep 1; fi
+
 say "Building $APP …"
 mkdir -p "$DEST"
 rm -rf "$APP"
@@ -45,6 +55,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/app"
 cp -R "$SRC/server.js" "$SRC/package.json" "$SRC/public" "$SRC/node_modules" "$APP/Contents/Resources/app/"
 cp "$SRC/mac/launcher.sh" "$APP/Contents/MacOS/webcam-qa"
 chmod +x "$APP/Contents/MacOS/webcam-qa"
+date +%s >"$APP/Contents/Resources/app/BUILD"
 
 cat >"$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

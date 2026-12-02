@@ -38,6 +38,14 @@ open_ui() {
   open "$URL"
 }
 
+# PIDs of Webcam Q&A servers (node … server.js) listening on our port, if any.
+our_listener() {
+  local pid
+  for pid in $(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null); do
+    case "$(ps -p "$pid" -o command= 2>/dev/null)" in *node*server.js*) printf '%s ' "$pid" ;; esac
+  done
+}
+
 find_node() {
   local p
   for p in "$(command -v node 2>/dev/null)" /opt/homebrew/bin/node /usr/local/bin/node "$HOME/.volta/bin/node"; do
@@ -51,8 +59,24 @@ find_node() {
   return 1
 }
 
-# Already running (another window, or started from Terminal): just open a window.
-if healthy; then open_ui; exit 0; fi
+# Already running: open another window on it, but only if it is this build. A server left over
+# from before you rebuilt the app is stopped and replaced, so you never see the old version.
+BUILD="$(cat "$APP_DIR/BUILD" 2>/dev/null || echo none)"
+HEALTH="$(curl -fsS --max-time 1 "http://127.0.0.1:$PORT/api/health" 2>/dev/null || true)"
+if [ -n "$HEALTH" ]; then
+  case "$HEALTH" in
+    *"\"build\":\"$BUILD\""*) open_ui; exit 0 ;;
+  esac
+  OLD_PID="$(printf %s "$HEALTH" | sed -n 's/.*"pid":\([0-9]*\).*/\1/p')"
+  # Builds before the stamp don't report their pid: find the Node process holding the port.
+  [ -z "$OLD_PID" ] && OLD_PID="$(our_listener)"
+  [ -n "$OLD_PID" ] && kill $OLD_PID 2>/dev/null
+  for _ in $(seq 1 20); do healthy || break; sleep 0.25; done
+  if healthy; then
+    alert "Something else is using port $PORT (an older Webcam Q&A started from Terminal?). Close it, then open Webcam Q&A again."
+    exit 1
+  fi
+fi
 
 NODE="$(find_node)" || {
   alert "Webcam Q&A needs Node.js. Install the LTS version from nodejs.org (it's opening now), then open Webcam Q&A again."

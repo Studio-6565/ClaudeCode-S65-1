@@ -4,6 +4,7 @@
 
 import http from "node:http";
 import fs from "node:fs/promises";
+import { execFile } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
@@ -25,10 +26,19 @@ const APP_MODE = process.env.WQA_APP === "1";
 const IDLE_MS = Number(process.env.WQA_IDLE_MS || 180_000); // no page contact at all (background tabs ping slowly)
 const BYE_MS = Number(process.env.WQA_BYE_MS || 25_000); // after the window closes; a reload cancels it
 
+// make-app.sh stamps each build, so the launcher can tell an old server (still winding down
+// after you rebuilt the app) from the current one and replace it instead of reusing it.
+const BUILD = await fs.readFile(path.join(here, "BUILD"), "utf8").then((b) => b.trim(), () => "dev");
+
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const MAX_PROMPT_CHARS = 8000;
 
-const client = new Anthropic();
+// Same Keychain item the Mac launcher reads, so a key changed in the page is used on the next launch too.
+const USE_KEYCHAIN = APP_MODE && (process.platform === "darwin" || process.env.WQA_FORCE_KEYCHAIN === "1");
+const KC_SERVICE = "webcam-qa";
+const KC_ACCOUNT = "anthropic-api-key";
+
+let client = new Anthropic();
 
 if (!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN) {
   console.warn(
@@ -97,8 +107,8 @@ function explain(err) {
     return [
       401,
       APP_MODE
-        ? "Anthropic rejected your API key. Close this window, then open Webcam Q&A again to enter a new key."
-        : "Your Anthropic API key is missing or invalid. Set ANTHROPIC_API_KEY and restart the server.",
+        ? "Anthropic rejected your API key. Click API key at the top right to enter a new one."
+        : "Your Anthropic API key is missing or invalid. Click API key at the top right to enter a new one.",
     ];
   if (err instanceof Anthropic.PermissionDeniedError)
     return [403, "This API key is not allowed to use the selected model."];
@@ -145,6 +155,59 @@ async function hasQuestion(image) {
     console.warn(`[gate] ${err?.message || err}; sending frame to ${MODEL} anyway`);
     return true;
   }
+}
+
+function saveToKeychain(key) {
+  return new Promise((resolve) => {
+    execFile(
+      "security",
+      ["add-generic-password", "-U", "-s", KC_SERVICE, "-a", KC_ACCOUNT, "-l", "Webcam Q&A (Anthropic API key)", "-w", key],
+      { timeout: 10_000 },
+      (err) => resolve(!err),
+    );
+  });
+}
+
+// Replace the API key from the page: check it with Anthropic, keep it in the Keychain (Mac app),
+// and use it for every request from now on. The key is never logged or sent back to the page.
+async function handleKey(req, res) {
+  if (!isSameOrigin(req)) return sendJson(res, 403, { error: "Cross-origin requests are not allowed." });
+  if (!String(req.headers["content-type"] || "").startsWith("application/json"))
+    return sendJson(res, 415, { error: "Expected application/json." });
+
+  let key;
+  try {
+    key = String(JSON.parse(await readBody(req))?.key ?? "").replace(/\s+/g, "");
+  } catch {
+    return sendJson(res, 400, { error: "Invalid request." });
+  }
+  if (!/^sk-ant-[A-Za-z0-9_-]{20,300}$/.test(key))
+    return sendJson(res, 400, { error: "That doesn't look like an Anthropic API key. It should start with sk-ant-." });
+
+  const candidate = new Anthropic({ apiKey: key, authToken: null });
+  try {
+    await candidate.models.list({ limit: 1 }); // free; proves the key works
+  } catch (err) {
+    if (err instanceof Anthropic.AuthenticationError)
+      return sendJson(res, 400, { error: "Anthropic rejected that key. It may be revoked or mistyped." });
+    if (err instanceof Anthropic.APIConnectionError)
+      return sendJson(res, 502, { error: "Couldn't reach Anthropic to check the key. Check your internet connection." });
+    // Any other answer (rate limit, permissions) still means the key itself was accepted.
+    if (!(err instanceof Anthropic.APIError)) return sendJson(res, 500, { error: "Couldn't check the key." });
+  }
+
+  client = candidate;
+  const saved = USE_KEYCHAIN ? await saveToKeychain(key) : false;
+  console.log(`[key] API key replaced${saved ? " and saved to the Keychain" : ""}.`);
+  sendJson(res, 200, {
+    ok: true,
+    saved,
+    message: saved
+      ? "New API key saved. It will be used from now on, including next time you open the app."
+      : USE_KEYCHAIN
+        ? "New API key is in use, but it couldn't be saved to the Keychain, so you'll be asked again next launch."
+        : "New API key is in use until you stop the server. To keep it, set ANTHROPIC_API_KEY when you start it.",
+  });
 }
 
 async function handleAsk(req, res) {
@@ -252,8 +315,9 @@ const server = http.createServer(async (req, res) => {
       return res.end();
     }
     if (req.method === "GET" && url.pathname === "/api/health")
-      return sendJson(res, 200, { ok: true, model: MODEL, effort: EFFORT, gate: GATE_MODEL });
+      return sendJson(res, 200, { ok: true, model: MODEL, effort: EFFORT, gate: GATE_MODEL, build: BUILD, pid: process.pid });
     if (req.method === "POST" && url.pathname === "/api/ask") return await handleAsk(req, res);
+    if (req.method === "POST" && url.pathname === "/api/key") return await handleKey(req, res);
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
       // index.html is written without a doctype so the same file can also be published as a
       // claude.ai Artifact (which adds its own); add it here to keep the browser out of quirks mode.

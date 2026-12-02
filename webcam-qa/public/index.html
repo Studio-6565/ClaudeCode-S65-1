@@ -72,7 +72,11 @@ dialog::backdrop { background: rgba(10, 14, 22, .55); }
   background: var(--frame); border-radius: 14px; overflow: hidden;
   display: grid; place-items: center;
 }
-.finder video, .finder img.still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.finder video, .finder img.still, .finder canvas.view { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+/* The live picture is drawn onto a canvas, the same way frames are captured. On some Macs Chrome
+   shows a <video> as a blank white box while the camera works fine, so the video stays only as the
+   frame source: present for the browser, invisible to you. */
+.finder.mirrored video { opacity: 0; }
 .brackets { position: absolute; inset: 7%; pointer-events: none; }
 .brackets i { position: absolute; width: 28px; height: 28px; border: 3px solid rgba(255,255,255,.85); }
 .brackets i:nth-child(1) { top: 0; left: 0; border-right: 0; border-bottom: 0; border-top-left-radius: 6px; }
@@ -172,6 +176,7 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
     <section aria-label="Camera">
       <div class="finder" id="finder">
         <video id="video" playsinline muted hidden></video>
+        <canvas class="view" id="view" aria-label="Camera view" hidden></canvas>
         <img class="still" id="still" alt="Last photo" hidden>
         <div class="brackets" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
         <div class="idle" id="idle">
@@ -226,7 +231,7 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const video = $("video"), still = $("still"), finder = $("finder"), idle = $("idle"), hint = $("hint");
+  const video = $("video"), view = $("view"), still = $("still"), finder = $("finder"), idle = $("idle"), hint = $("hint");
   const startBtn = $("startBtn"), askBtn = $("askBtn"), stopBtn = $("stopBtn"), fileInput = $("fileInput"), photoBtn = $("photoBtn");
   const camRow = $("camRow"), autoChk = $("autoChk"), autoWrap = $("autoWrap"), autoNote = $("autoNote"), cameraSel = $("cameraSel");
   const ctxInput = $("ctxInput"), statusEl = $("status"), answers = $("answers"), clearBtn = $("clearBtn");
@@ -320,6 +325,7 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
     video.srcObject = stream;
     video.hidden = false; still.hidden = true; idle.hidden = true; hint.hidden = false;
     try { await video.play(); } catch (_) {}
+    startPreview();
     const s = stream.getVideoTracks()[0].getSettings();
     setStatus(s.width ? `Camera on (${s.width}×${s.height}). Hold the question steady and close enough to read.` : "Camera on.");
     camRow.hidden = false;
@@ -328,6 +334,34 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
     refreshAsk();
     // The Start button just disappeared; put focus on the shutter so Space works straight away.
     if (!askBtn.disabled) askBtn.focus({ preventScroll: true });
+  }
+
+  // Copies each new camera frame onto the visible canvas (see .finder.mirrored in the CSS).
+  let previewRun = 0;
+  function startPreview() {
+    const run = ++previewRun;
+    const ctx = view.getContext("2d", { alpha: false });
+    // A plain timer loop, about 30 frames a second. (requestVideoFrameCallback only fires for
+    // frames the browser puts on screen, and here the video itself is deliberately not shown.)
+    let last = 0;
+    const next = () => requestAnimationFrame(draw);
+    function draw(now) {
+      if (run !== previewRun || !stream) return; // camera switched or stopped
+      if (now - last < 30) return next();
+      last = now;
+      const w = video.videoWidth, h = video.videoHeight;
+      if (w && h) {
+        // Enough pixels for a sharp picture at the size it's shown, no more.
+        const box = finder.getBoundingClientRect();
+        const scale = Math.min(1, (Math.max(box.width, 320) * (devicePixelRatio || 1)) / w);
+        const cw = Math.round(w * scale), ch = Math.round(h * scale);
+        if (view.width !== cw || view.height !== ch) { view.width = cw; view.height = ch; }
+        try { ctx.drawImage(video, 0, 0, cw, ch); } catch (_) {}
+        if (view.hidden) { view.hidden = false; finder.classList.add("mirrored"); }
+      }
+      next();
+    }
+    next();
   }
 
   async function listCameras(currentId) {

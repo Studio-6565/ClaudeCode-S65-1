@@ -18,7 +18,7 @@ bash mac/make-app.sh
 That puts **Webcam Q&A** in your Applications folder. From then on, double-click it:
 
 - The first time, it asks for your Anthropic API key, checks it with Anthropic, and saves it in your Mac's Keychain.
-- It starts the server in the background and opens the app in its own window (Chrome, Edge or Brave if installed, otherwise your default browser).
+- It starts the server in the background and opens the app in its own window (Chrome, Edge or Brave if installed, otherwise a tab in your default browser, such as Firefox or Safari). In Firefox, tick **Remember this decision** when it asks for the camera, or it asks every time.
 - Closing the window stops the server after about 25 seconds.
 - To use a different key, click **API key** at the top right of the window. The new key is checked with Anthropic before it replaces the old one, and it's saved in the Keychain for next time.
 - If the key stops working (revoked or out of credit), it asks for a new one the next time you open it.

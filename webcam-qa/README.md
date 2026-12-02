@@ -6,6 +6,22 @@ Hold a printed or handwritten question up to your webcam. Claude reads it and an
 - **Read & answer** (or press <kbd>Space</kbd>) snaps the current frame and answers it right away.
 - **Take or upload photo** works without a webcam; on a phone it opens the camera.
 - **Extra instructions** are added to every request (grade level, language, "show working", etc.).
+- **Reference notes:** add your own notes and Claude checks them first. See below.
+
+## Reference notes
+
+Under the camera, **Add notes** takes a ZIP of your notes or individual files: PDF, Word (.docx), PowerPoint (.pptx, including speaker notes), text/Markdown/CSV/HTML, and photos (JPEG, PNG). Folders inside the ZIP and ZIPs inside the ZIP are read; Mac junk files are ignored. Pages, Keynote and old .doc/.ppt files are skipped with a message: export them as PDF.
+
+When notes are loaded:
+
+- Claude looks in your notes first and answers with their terms and methods. If they don't cover the question, it answers from its own knowledge.
+- Each answer ends with where it came from: **From your notes (file, page)** in green, or **Not in your notes · answered from general knowledge**.
+- **Quoted from your notes** under the answer lists the exact passages Claude cited, with file and page, so you can check it. A "from your notes" label with no quote under it means Claude didn't cite a passage (this happens with photos and scanned PDFs, which have no text to quote): check those yourself.
+- If your notes look wrong, Claude gives their answer and then says what it thinks is correct.
+
+**Cost.** Your notes are sent with every question, but cached: after the first question they cost about a twentieth as much. The panel shows the size and an estimate (for the default model, Claude Opus 5.5). For example, 100k tokens of notes (very roughly 50 PDF pages, or 300 pages of plain text) is about $0.02 per question, plus about $0.80 for the first question in each hour. Keep only the notes for the subject you're studying.
+
+**Where they're kept.** A copy stays on your computer (`~/Library/Application Support/Webcam Q&A/notes` on a Mac, `data/notes` elsewhere, or `WQA_DATA_DIR`), so they survive restarts and app updates. PDFs and photos are also uploaded once to your Anthropic account's file storage (Files API), so each question doesn't re-send them. If you change the API key, they're uploaded again under the new key. **Remove** deletes both copies.
 
 ## Mac app (double-click to start)
 
@@ -51,6 +67,7 @@ Optional environment variables:
 | `GATE_MODEL` | `claude-haiku-5-5` | The fast "is there a question?" check in hands-free mode. `off` sends every settled frame to `MODEL`. |
 | `PORT` | `5177` | |
 | `HOST` | `127.0.0.1` | Leave it on loopback. Anyone who can reach the port spends your credits. |
+| `WQA_DATA_DIR` | see Reference notes | Where reference notes are kept. |
 
 ## Getting good answers
 
@@ -64,6 +81,7 @@ Optional environment variables:
 
 - `public/index.html`: the whole UI. It grabs a frame from the camera, scales it to at most 1568 px on the long side, and sends it as a JPEG.
 - `server.js`: serves the page and forwards each frame to the Claude API, streaming the text back. Your API key stays in this process.
+- `notes.js`: stores reference notes, reads ZIP/Word/PowerPoint files, uploads PDFs and photos to the Files API, and puts the notes at the start of every request with a one-hour cache breakpoint and citations turned on.
   - It accepts only same-origin JSON requests, so other websites open in your browser can't use it.
   - It cancels the API call when you press **Stop** or close the tab.
   - If a safety classifier declines a request, the API retries on a fallback model (`fallbacks: "default"`).

@@ -6,8 +6,10 @@ import http from "node:http";
 import fs from "node:fs/promises";
 import { execFile } from "node:child_process";
 import path from "node:path";
+import os from "node:os";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
+import { Notes, isMissingFileError } from "./notes.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 5177);
@@ -40,6 +42,14 @@ const KC_ACCOUNT = "anthropic-api-key";
 
 let client = new Anthropic();
 
+// Reference notes live outside the app (rebuilding the Mac app replaces everything inside it).
+const DATA_DIR =
+  process.env.WQA_DATA_DIR ||
+  (process.platform === "darwin" ? path.join(os.homedir(), "Library", "Application Support", "Webcam Q&A") : path.join(here, "data"));
+const notes = new Notes(path.join(DATA_DIR, "notes"));
+notes.model = MODEL;
+const MAX_NOTE_UPLOAD_BYTES = 300 * 1024 * 1024;
+
 if (!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN) {
   console.warn(
     "Warning: ANTHROPIC_API_KEY is not set. Requests will fail unless you are logged in with `ant auth login`.",
@@ -63,6 +73,22 @@ function readBody(req) {
       } else chunks.push(c);
     });
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+function readRaw(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > limit) {
+        reject(Object.assign(new Error(`File is over ${Math.round(limit / 1048576)} MB.`), { status: 413 }));
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
     req.on("error", reject);
   });
 }
@@ -210,6 +236,35 @@ async function handleKey(req, res) {
   });
 }
 
+// Notes uploads are raw file bytes. The custom header can't be sent by another website without
+// the browser asking this server first (which it never allows), on top of the Origin check.
+async function handleNotes(req, res, url) {
+  if (req.method === "GET") { await notes.ready; return sendJson(res, 200, notes.summary()); }
+  if (!isSameOrigin(req) || req.headers["x-wqa"] !== "1")
+    return sendJson(res, 403, { error: "Cross-origin requests are not allowed." });
+  if (req.method === "DELETE") {
+    await notes.remove(url.searchParams.get("id") || "", client);
+    return sendJson(res, 200, notes.summary());
+  }
+  if (req.method !== "POST") return sendJson(res, 405, { error: "Method not allowed." });
+  let name;
+  try {
+    name = path.basename(decodeURIComponent(String(req.headers["x-filename"] || ""))).slice(0, 200);
+  } catch {
+    name = "";
+  }
+  if (!name) return sendJson(res, 400, { error: "Missing file name." });
+  let data;
+  try {
+    data = await readRaw(req, MAX_NOTE_UPLOAD_BYTES);
+  } catch (err) {
+    return sendJson(res, err.status || 400, { error: err.message });
+  }
+  const result = await notes.add(name, data, client);
+  console.log(`[notes] ${name}: added ${result.added.length}, skipped ${result.skipped.length}`);
+  sendJson(res, 200, { ...notes.summary(), ...result });
+}
+
 async function handleAsk(req, res) {
   if (!isSameOrigin(req)) return sendJson(res, 403, { error: "Cross-origin requests are not allowed." });
   if (!String(req.headers["content-type"] || "").startsWith("application/json"))
@@ -233,23 +288,33 @@ async function handleAsk(req, res) {
     return res.end("NO_QUESTION — No question in view.");
   }
 
-  const stream = client.beta.messages.stream({
-    model: MODEL,
-    max_tokens: 16000,
-    // If a safety classifier declines, the API retries on a fallback model in the same call.
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    output_config: { effort: EFFORT },
-    messages: [
-      {
-        role: "user",
-        content: [
-          { type: "image", source: { type: "base64", media_type: "image/jpeg", data: image } },
-          { type: "text", text: prompt },
-        ],
-      },
-    ],
-  });
+  // Reference notes go first (cached between questions), then the photo and the instructions.
+  await notes.ready;
+  const useNotes = notes.files.length > 0;
+  const buildContent = async () => [
+    ...(useNotes ? await notes.blocks() : []),
+    { type: "image", source: { type: "base64", media_type: "image/jpeg", data: image } },
+    { type: "text", text: prompt },
+  ];
+  let content;
+  try {
+    if (useNotes) await notes.prepare(client);
+    content = await buildContent();
+  } catch (err) {
+    const [status, message] = explain(err);
+    return sendJson(res, status, { error: `Couldn't send your notes: ${message}` });
+  }
+  const makeStream = () =>
+    client.beta.messages.stream({
+      model: MODEL,
+      max_tokens: 16000,
+      // If a safety classifier declines, the API retries on a fallback model in the same call.
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort: EFFORT },
+      messages: [{ role: "user", content }],
+    });
+  let stream;
 
   let started = false;
   const start = () => {
@@ -264,16 +329,28 @@ async function handleAsk(req, res) {
 
   // The user pressed Stop or closed the tab: stop paying for tokens nobody will read.
   res.on("close", () => {
-    if (!res.writableFinished) stream.abort();
-  });
-
-  stream.on("text", (delta) => {
-    start();
-    res.write(delta);
+    if (!res.writableFinished) stream?.abort();
   });
 
   try {
-    const msg = await stream.finalMessage();
+    let msg;
+    for (let attempt = 0; ; attempt++) {
+      stream = makeStream();
+      stream.on("text", (delta) => {
+        start();
+        res.write(delta);
+      });
+      try {
+        msg = await stream.finalMessage();
+        break;
+      } catch (err) {
+        // A notes file was deleted on Anthropic's side: upload the local copies again, once.
+        if (attempt > 0 || started || !useNotes || !isMissingFileError(err)) throw err;
+        console.warn("[notes] uploaded notes are gone; uploading again");
+        await notes.prepare(client, { force: true });
+        content = await buildContent();
+      }
+    }
     if (msg.stop_reason === "refusal") {
       start();
       res.write("\n\n[Claude declined to answer this one.]");
@@ -284,6 +361,22 @@ async function handleAsk(req, res) {
     if (!started) {
       start();
       res.write("NO_QUESTION — Claude returned an empty answer. Try again with the question filling more of the frame.");
+    }
+    if (useNotes) {
+      // The passages Claude actually quoted from the notes, so the page can show them as proof.
+      const seen = new Set();
+      const cites = [];
+      for (const b of msg.content)
+        for (const c of (b.type === "text" && b.citations) || []) {
+          const where = c.type === "page_location" ? `p. ${c.start_page_number}${c.end_page_number - 1 > c.start_page_number ? "–" + (c.end_page_number - 1) : ""}` : "";
+          const key = `${c.document_title}|${where}|${c.cited_text}`;
+          if (!c.document_title || seen.has(key)) continue;
+          seen.add(key);
+          cites.push({ file: c.document_title, where, text: String(c.cited_text || "").replace(/\s+/g, " ").trim().slice(0, 220) });
+        }
+      const u = msg.usage || {};
+      console.log(`[ask] notes: ${u.cache_read_input_tokens || 0} cached, ${u.cache_creation_input_tokens || 0} written, ${u.input_tokens || 0} uncached tokens`);
+      res.write("\n\u001e" + JSON.stringify({ cites: cites.slice(0, 8) }));
     }
     res.end();
   } catch (err) {
@@ -318,6 +411,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, model: MODEL, effort: EFFORT, gate: GATE_MODEL, build: BUILD, pid: process.pid });
     if (req.method === "POST" && url.pathname === "/api/ask") return await handleAsk(req, res);
     if (req.method === "POST" && url.pathname === "/api/key") return await handleKey(req, res);
+    if (url.pathname === "/api/notes") return await handleNotes(req, res, url);
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
       // index.html is written without a doctype so the same file can also be published as a
       // claude.ai Artifact (which adds its own); add it here to keep the browser out of quirks mode.

@@ -55,7 +55,7 @@ h1 { font: 700 clamp(1.5rem, 3.5vw, 2rem)/1.1 var(--font-display); margin: 0; le
 .engine[data-state="bad"] .dot { background: var(--bad); }
 
 .head-right { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-button.small { padding: 8px 12px; font-size: 13px; border-radius: 8px; }
+button.small, .btn.small { padding: 8px 12px; font-size: 13px; border-radius: 8px; }
 dialog { border: 1px solid var(--line); border-radius: 14px; padding: 0; background: var(--surface); color: var(--ink); width: min(440px, calc(100vw - 32px)); }
 dialog::backdrop { background: rgba(10, 14, 22, .55); }
 .dlg { display: grid; gap: 14px; padding: 22px; }
@@ -137,6 +137,23 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .a-block:last-child { margin-bottom: 0; }
 .a-block p:not(.a) { padding-left: 27px; }
 .final { font-weight: 600; }
+.btn.disabled { opacity: .5; pointer-events: none; }
+/* Where each answer came from */
+.a-block p.src { padding-left: 27px; font: 500 12px/1.4 var(--font-mono); color: var(--muted); }
+.a-block p.src.from-notes { color: var(--ok); }
+.cites { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.cites summary { cursor: pointer; font: 500 12px/1.4 var(--font-mono); color: var(--ok); }
+.cites ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 6px; }
+.cites b { color: var(--ink); font-weight: 600; }
+/* Reference notes panel */
+.notes { border: 1px dashed var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }
+.notes-head { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; justify-content: space-between; }
+.notes-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 180px; overflow: auto; }
+.notes-list li { display: flex; gap: 8px; align-items: center; font-size: 13px; min-width: 0; }
+.notes-list li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notes-list li small { color: var(--muted); font: 11px/1 var(--font-mono); white-space: nowrap; }
+.notes-list button { padding: 2px 8px; font-size: 12px; border-radius: 6px; }
+.notes .warn { color: var(--warn); }
 .miss { color: var(--muted); font-style: italic; }
 .err { color: var(--bad); }
 .thinking { color: var(--muted); }
@@ -201,6 +218,20 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
         <div class="field">
           <label class="label" for="ctxInput">Extra instructions (optional)</label>
           <textarea id="ctxInput" rows="2" placeholder="e.g. Grade 10 chemistry. Show the working for math. Answer in French."></textarea>
+        </div>
+        <div class="notes" id="notesBox" hidden>
+          <div class="notes-head">
+            <span class="label">Reference notes</span>
+            <span class="note" id="notesSum">None added</span>
+          </div>
+          <p class="note">Claude checks these first. If the answer isn't in them, it answers on its own and says so.</p>
+          <div class="row">
+            <label class="btn small" id="notesAdd" for="notesInput">Add notes</label>
+            <input id="notesInput" type="file" multiple accept=".zip,.pdf,.docx,.pptx,.txt,.md,.csv,.html,.htm,.rtf,.json,.tex,image/jpeg,image/png,image/gif,image/webp">
+            <button class="small" id="notesClear" type="button" hidden>Remove all</button>
+          </div>
+          <p class="note">ZIP, PDF, Word (.docx), PowerPoint (.pptx), text or photos. Pages and Keynote files: export as PDF first.</p>
+          <ul class="notes-list" id="notesList"></ul>
         </div>
         <p class="status" id="status" role="status" aria-live="polite"></p>
       </div>
@@ -454,6 +485,11 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
       if (m && m[1] === "Q") { nodes.push(para("q", m[2])); block = null; }
       else if (m && m[1] === "A") { block = document.createElement("div"); block.className = "a-block"; block.append(para("a", m[2])); nodes.push(block); }
       else if (/^\[.*\]$/.test(line.trim())) { nodes.push(para("err", line.trim().slice(1, -1))); }
+      else if (/^\s*source:/i.test(line)) {
+        const src = line.trim();
+        const p = para("src" + (/not in your notes/i.test(src) ? "" : " from-notes"), /not in your notes/i.test(src) ? "Not in your notes · answered from general knowledge" : src.replace(/^source:\s*/i, "From "));
+        if (block) block.append(p); else nodes.push(p);
+      }
       else {
         const p = para(/^\s*(final answer|answer)\s*:/i.test(line) ? "final" : "", line);
         if (block) block.append(p); else nodes.push(p);
@@ -462,6 +498,25 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
     if (!final && !nodes.length) return;
     body.replaceChildren(...nodes);
   }
+
+  function showCites(body, raw) {
+    const i = raw.indexOf("\u001e");
+    if (i < 0 || isNoQ(raw.slice(0, i))) return;
+    let cites = [];
+    try { cites = JSON.parse(raw.slice(i + 1)).cites || []; } catch (_) { return; }
+    if (!cites.length) return;
+    const d = document.createElement("details"); d.className = "cites";
+    const sum = document.createElement("summary"); sum.textContent = `Quoted from your notes (${cites.length})`;
+    const ul = document.createElement("ul");
+    for (const c of cites) {
+      const li = document.createElement("li");
+      const b = document.createElement("b"); b.textContent = c.file + (c.where ? ", " + c.where : "");
+      li.append(b, document.createTextNode(c.text ? ` — “${c.text}”` : ""));
+      ul.append(li);
+    }
+    d.append(sum, ul); body.append(d);
+  }
+  const isNoQ = (t) => /^NO_QUESTION\b/.test(t.trim());
 
   function renderError(body, msg) {
     const p = document.createElement("p"); p.className = "err"; p.textContent = msg; body.append(p);
@@ -490,11 +545,14 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
     let body = null;
     const card = () => body || (body = newCard(thumb, label));
     if (!auto) card();
-    const isNoQ = (t) => /^NO_QUESTION\b/.test(t.trim());
     const maybeNoQ = (t) => { const s = t.trim(); return s.length < 11 && "NO_QUESTION".startsWith(s); };
-    const show = (t, final) => {
+    // The server ends answers that used your notes with "\u001e" + the quoted passages as JSON.
+    const answerPart = (t) => { const i = t.indexOf("\u001e"); return i < 0 ? t : t.slice(0, i); };
+    const show = (raw, final) => {
+      const t = answerPart(raw);
       if (auto && (isNoQ(t) || (!final && maybeNoQ(t)))) return;
       render(card(), t, final);
+      if (final) showCites(card(), raw);
     };
     const prompt = buildPrompt();
     ctl = new AbortController();
@@ -523,6 +581,7 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
         }
         show(text, true);
       }
+      text = text.split("\u001e")[0];
       if (auto && isNoQ(text)) { hint.textContent = "No question in view"; setStatus("Watching. Hold a question up to the camera."); }
       else if (auto && body && isRepeat(body)) { body.closest(".card").remove(); hint.textContent = "Already answered"; setStatus("That question is already answered below. Show the next one."); }
       else setStatus(autoChk.checked ? "Answered. Watching for the next question…" : "Done. Show the next question and press Space.");
@@ -551,6 +610,74 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
     const prev = body.closest(".card").nextElementSibling;
     return !!prev && prev.classList.contains("card") && questionsOf(prev) === mine;
   }
+
+  // ---------- reference notes ----------
+  const notesBox = $("notesBox"), notesInput = $("notesInput"), notesList = $("notesList"), notesSum = $("notesSum"), notesClear = $("notesClear"), notesAdd = $("notesAdd");
+  let notesBusy = false;
+  function renderNotes(n) {
+    const files = (n && n.files) || [];
+    notesClear.hidden = !files.length;
+    notesList.replaceChildren(...files.map((f) => {
+      const li = document.createElement("li");
+      const name = document.createElement("span"); name.textContent = f.name; name.title = f.name;
+      const info = document.createElement("small");
+      info.textContent = f.kind === "pdf" ? (f.pages ? f.pages + " pages" : "PDF") : f.kind === "image" ? "photo" : f.chars >= 1000 ? Math.round(f.chars / 1000) + "k characters" : "text";
+      const rm = document.createElement("button"); rm.type = "button"; rm.textContent = "Remove"; rm.setAttribute("aria-label", "Remove " + f.name);
+      rm.onclick = () => notesDelete(f.id);
+      li.append(name, info, rm);
+      return li;
+    }));
+    notesSum.classList.remove("warn");
+    if (!files.length) { notesSum.textContent = "None added"; return; }
+    let txt = files.length + (files.length === 1 ? " file" : " files");
+    const t = n.tokens;
+    if (t) {
+      txt += ` · ~${t >= 10000 ? Math.round(t / 1000) + "k" : t} tokens`;
+      // Claude Opus 5.5 prices: cached notes are read at $0.20 per million tokens; writing them
+      // into the one-hour cache costs $8 per million, about once an hour while you use the app.
+      if (backend && backend.model === "claude-opus-5-5") {
+        const money = (x) => x < 0.01 ? "<$0.01" : "$" + x.toFixed(2);
+        txt += ` · ≈${money(t * 0.2e-6)} per question (first one each hour ≈${money(t * 8e-6)})`;
+      }
+      if (t > 900000) { txt += ". Too big to fit: remove some files."; notesSum.classList.add("warn"); }
+      else if (t > 300000) { txt += ". Large: answers will be slower."; notesSum.classList.add("warn"); }
+    }
+    notesSum.textContent = txt;
+  }
+  async function loadNotes() {
+    try { renderNotes(await (await fetch("api/notes", { cache: "no-store" })).json()); } catch (_) {}
+  }
+  async function notesDelete(id) {
+    if (id === "all" && !confirm("Remove all reference notes?")) return;
+    try {
+      const r = await fetch("api/notes?id=" + encodeURIComponent(id), { method: "DELETE", headers: { "x-wqa": "1" } });
+      renderNotes(await r.json());
+    } catch (_) { setStatus("Couldn't remove that file.", true); }
+  }
+  notesClear.addEventListener("click", () => notesDelete("all"));
+  notesInput.addEventListener("change", async () => {
+    const files = [...notesInput.files]; notesInput.value = "";
+    if (!files.length || notesBusy) return;
+    notesBusy = true; notesAdd.classList.add("disabled");
+    const skipped = []; let added = 0;
+    try {
+      for (const [i, f] of files.entries()) {
+        setStatus(`Adding notes${files.length > 1 ? ` (${i + 1} of ${files.length})` : ""}: ${f.name}… Big files take a minute.`);
+        const r = await fetch("api/notes", { method: "POST", headers: { "x-wqa": "1", "x-filename": encodeURIComponent(f.name), "content-type": "application/octet-stream" }, body: f });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { skipped.push(`${f.name} (${j.error || "failed"})`); continue; }
+        added += (j.added || []).length;
+        for (const s of j.skipped || []) skipped.push(`${s.name} (${s.reason})`);
+        renderNotes(j);
+      }
+      const msg = (added ? `Added ${added} file${added === 1 ? "" : "s"} to your notes.` : "No files were added.") +
+        (skipped.length ? ` Skipped: ${skipped.slice(0, 4).join("; ")}${skipped.length > 4 ? ` and ${skipped.length - 4} more` : ""}.` : "");
+      setStatus(msg, !added);
+      if (added && !skipped.length) statusEl.classList.add("ok");
+    } catch (_) {
+      setStatus("Couldn't add notes. Is the app still running?", true);
+    } finally { notesBusy = false; notesAdd.classList.remove("disabled"); }
+  });
 
   // ---------- auto mode: answer when a new page appears and is held still ----------
   const SIG_W = 48, SIG_H = 27;
@@ -682,6 +809,8 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
     refreshAsk();
     if (backend && backend.kind === "server") {
       keyBtn.hidden = false;
+      notesBox.hidden = false;
+      loadNotes();
       // Lets the Mac app stop its background server when this window closes (ignored otherwise).
       setInterval(() => { fetch("api/ping", { cache: "no-store" }).catch(() => {}); }, 10000);
       addEventListener("pagehide", () => { try { navigator.sendBeacon("api/bye"); } catch (_) {} });

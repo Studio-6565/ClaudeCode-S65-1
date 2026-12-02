@@ -19,6 +19,12 @@ const EFFORT = process.env.EFFORT || "medium"; // low | medium | high | xhigh | 
 // Set GATE_MODEL=off to send every settled frame straight to MODEL.
 const GATE_MODEL = process.env.GATE_MODEL || "claude-haiku-5-5";
 
+// Set by the Mac app's launcher. In app mode the server shuts itself down once no window is
+// open, so double-clicking the app never leaves a stray process running in the background.
+const APP_MODE = process.env.WQA_APP === "1";
+const IDLE_MS = Number(process.env.WQA_IDLE_MS || 180_000); // no page contact at all (background tabs ping slowly)
+const BYE_MS = Number(process.env.WQA_BYE_MS || 25_000); // after the window closes; a reload cancels it
+
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const MAX_PROMPT_CHARS = 8000;
 
@@ -62,9 +68,38 @@ function isSameOrigin(req) {
   }
 }
 
+let lastSeen = Date.now();
+let activeRequests = 0;
+let byeTimer = null;
+
+function touch() {
+  lastSeen = Date.now();
+  if (byeTimer) {
+    clearTimeout(byeTimer);
+    byeTimer = null;
+  }
+}
+
+function shutdown(reason) {
+  if (activeRequests > 0) return; // never cut off an answer that is still streaming
+  console.log(`[app] ${reason}; shutting down.`);
+  process.exit(0);
+}
+
+if (APP_MODE) {
+  setInterval(() => {
+    if (Date.now() - lastSeen > IDLE_MS) shutdown("No window has been open for a while");
+  }, Math.min(15_000, Math.max(500, IDLE_MS / 3))).unref();
+}
+
 function explain(err) {
   if (err instanceof Anthropic.AuthenticationError)
-    return [401, "Your Anthropic API key is missing or invalid. Set ANTHROPIC_API_KEY and restart the server."];
+    return [
+      401,
+      APP_MODE
+        ? "Anthropic rejected your API key. Close this window, then open Webcam Q&A again to enter a new key."
+        : "Your Anthropic API key is missing or invalid. Set ANTHROPIC_API_KEY and restart the server.",
+    ];
   if (err instanceof Anthropic.PermissionDeniedError)
     return [403, "This API key is not allowed to use the selected model."];
   if (err instanceof Anthropic.RateLimitError)
@@ -199,7 +234,23 @@ async function handleAsk(req, res) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
+  if (url.pathname === "/api/bye" && req.method === "POST") {
+    // Sent by the page as its window closes.
+    if (APP_MODE && !byeTimer) byeTimer = setTimeout(() => shutdown("Window closed"), BYE_MS);
+    res.writeHead(204);
+    return res.end();
+  }
+  touch();
+  activeRequests++;
+  res.on("close", () => {
+    activeRequests--;
+    lastSeen = Date.now();
+  });
   try {
+    if (req.method === "GET" && url.pathname === "/api/ping") {
+      res.writeHead(204);
+      return res.end();
+    }
     if (req.method === "GET" && url.pathname === "/api/health")
       return sendJson(res, 200, { ok: true, model: MODEL, effort: EFFORT, gate: GATE_MODEL });
     if (req.method === "POST" && url.pathname === "/api/ask") return await handleAsk(req, res);
@@ -222,6 +273,15 @@ const server = http.createServer(async (req, res) => {
     if (!res.headersSent) sendJson(res, 500, { error: "Unexpected server error." });
     else res.end();
   }
+});
+
+server.on("error", (err) => {
+  console.error(
+    err.code === "EADDRINUSE"
+      ? `Port ${PORT} is already in use. Close the other copy of Webcam Q&A, or set PORT to another number.`
+      : err,
+  );
+  process.exit(1);
 });
 
 server.listen(PORT, HOST, () => {

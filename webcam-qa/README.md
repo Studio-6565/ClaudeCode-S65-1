@@ -7,7 +7,27 @@ Hold a printed or handwritten question up to your webcam. Claude reads it and an
 - **Take or upload photo** works without a webcam; on a phone it opens the camera.
 - **Extra instructions** are added to every request (grade level, language, "show working", etc.).
 
-## Run it
+## Mac app (double-click to start)
+
+One-time setup, in Terminal, inside this `webcam-qa` folder (needs Node.js from https://nodejs.org):
+
+```bash
+bash mac/make-app.sh
+```
+
+That puts **Webcam Q&A** in your Applications folder. From then on, double-click it:
+
+- The first time, it asks for your Anthropic API key, checks it with Anthropic, and saves it in your Mac's Keychain.
+- It starts the server in the background and opens the app in its own window (Chrome, Edge or Brave if installed, otherwise your default browser).
+- Closing the window stops the server after about 25 seconds.
+- If the key stops working (revoked or out of credit), it asks for a new one the next time you open it.
+- Logs: `~/Library/Logs/WebcamQA.log`.
+
+The app is built on your Mac rather than downloaded ready-made because macOS blocks downloaded apps that aren't signed with a paid Apple Developer account. Run `make-app.sh` again after downloading a newer version.
+
+To remove the saved key: `security delete-generic-password -s webcam-qa`.
+
+## Run it from Terminal
 
 Requires Node 20+ and an Anthropic API key (https://console.anthropic.com).
 

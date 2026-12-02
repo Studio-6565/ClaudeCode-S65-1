@@ -563,6 +563,11 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
     } else if (backend.kind === "artifact") setEngine("ok", "Claude · your account");
     else setEngine("ok", "Claude · local server");
     refreshAsk();
+    if (backend && backend.kind === "server") {
+      // Lets the Mac app stop its background server when this window closes (ignored otherwise).
+      setInterval(() => { fetch("api/ping", { cache: "no-store" }).catch(() => {}); }, 10000);
+      addEventListener("pagehide", () => { try { navigator.sendBeacon("api/bye"); } catch (_) {} });
+    }
     // Local app: start watching right away. The browser asks for camera permission the first time;
     // if that is refused, the Start camera button stays on screen.
     if (backend && backend.kind === "server" && hasCamApi && !inViewer) {

@@ -70,7 +70,9 @@ h1 { font: 700 clamp(1.5rem, 3.5vw, 2rem)/1.1 var(--font-display); margin: 0; le
 .brackets i:nth-child(2) { top: 0; right: 0; border-left: 0; border-bottom: 0; border-top-right-radius: 6px; }
 .brackets i:nth-child(3) { bottom: 0; left: 0; border-right: 0; border-top: 0; border-bottom-left-radius: 6px; }
 .brackets i:nth-child(4) { bottom: 0; right: 0; border-left: 0; border-top: 0; border-bottom-right-radius: 6px; }
-.finder.flash::after { content: ""; position: absolute; inset: 0; background: #fff; animation: flash .35s ease-out forwards; }
+/* Shutter flash. Invisible unless the animation runs, so with Reduce motion it can never cover the camera. */
+.finder::after { content: ""; position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+.finder.flash::after { animation: flash .35s ease-out; }
 @keyframes flash { from { opacity: .7 } to { opacity: 0 } }
 .idle { position: relative; z-index: 1; text-align: center; color: #c9d1de; padding: 24px; display: grid; gap: 14px; justify-items: center; max-width: 420px; }
 .idle p { margin: 0; }
@@ -343,6 +345,7 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
   function grabFrame() {
     if (!video.videoWidth) return null;
     finder.classList.remove("flash"); void finder.offsetWidth; finder.classList.add("flash");
+    setTimeout(() => finder.classList.remove("flash"), 400);
     return drawScaled(video, video.videoWidth, video.videoHeight);
   }
 

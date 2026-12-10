@@ -1,0 +1,4 @@
+numpy>=1.26
+Pillow>=10
+# optional: iPhone HEIC photos
+pillow-heif>=0.16

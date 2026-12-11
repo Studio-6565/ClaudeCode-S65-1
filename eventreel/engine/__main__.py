@@ -88,7 +88,8 @@ def main(argv=None) -> int:
     b = sub.add_parser("build", help="plan and render a reel")
     b.add_argument("--media", required=True)
     b.add_argument("--song", required=True)
-    b.add_argument("--duration", type=float, required=True, help="seconds")
+    b.add_argument("--duration", type=float, default=float("inf"),
+                   help="seconds (default: the whole song)")
     b.add_argument("--platform", choices=sorted(PLATFORMS), default="reels")
     b.add_argument("--pace", choices=sorted(PACE), default="balanced")
     b.add_argument("--tz", required=True)

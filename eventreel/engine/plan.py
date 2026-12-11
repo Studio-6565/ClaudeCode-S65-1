@@ -112,7 +112,14 @@ class Item:
 
 def make_slots(song: Song, start: float, end: float, pace: str) -> list[Slot]:
     period = song.period
-    inner = song.beats[(song.beats > start + 0.05) & (song.beats < end - 0.05)]
+    beats = song.beats
+    if period > 0.75 and len(beats) > 1:
+        # Half-time feel (rap/drill around 70 BPM): one beat is ~0.86s, too coarse for
+        # fast cutting. Subdivide so "hype" can cut on the off-beat (~0.43s).
+        mids = (beats[:-1] + beats[1:]) / 2
+        beats = np.sort(np.concatenate([beats, mids]))
+        period /= 2
+    inner = beats[(beats > start + 0.05) & (beats < end - 0.05)]
     grid = np.concatenate([[start], inner, [end]])
     bars = song.bar_starts()
     is_bar = np.array([np.min(np.abs(bars - t)) < 0.05 if len(bars) else False for t in grid])
@@ -300,7 +307,7 @@ def plan(assets: list[Asset], analyses: dict[str, Analysis], song: Song, duratio
             gamma=round(gamma, 3), deshake=shake > 0.3, hdr=it.asset.hdr,
             uploader=it.asset.uploader, captured_at=it.asset.captured_at.isoformat()))
 
-    untrusted = sum(1 for a in pool if a.time_source == "mtime")
+    untrusted = sum(1 for a in pool if a.time_source == "mtime" and not analyses[a.id].reject)
     if untrusted:
         warnings.append(f"{untrusted} file(s) had no capture time; their place in the timeline is a guess")
     blur = sum(1 for s in shots if s.fit == "blurfill")
